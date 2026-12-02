@@ -1,137 +1,185 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" class="dark">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0c0d10">
+  <meta name="theme-color" content="#0a101c">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
   <title>Arb Finder</title>
   <link rel="icon" href="icon.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@300..600&family=Geist+Mono:wght@400;500&display=swap">
   <link rel="stylesheet" href="style.css">
+  <!-- Dark by default; the choice is remembered. Runs before paint, so no flash. -->
+  <script>try{var t=localStorage.getItem("arb_theme");document.documentElement.classList.toggle("dark",t!=="light")}catch(e){}</script>
 </head>
 <body>
+  <!-- Lucide icons (ISC licence), inlined as a sprite so there is no build step. -->
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <defs>
+      <symbol id="i-arbs" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4"/><path d="M4 7h16"/><path d="m16 21 4-4-4-4"/><path d="M20 17H4"/></symbol>
+      <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2"/></symbol>
+      <symbol id="i-settings" viewBox="0 0 24 24"><path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+      <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></symbol>
+      <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+      <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+      <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/></symbol>
+      <symbol id="i-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></symbol>
+      <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/></symbol>
+      <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+      <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="M9.94 15.5A2 2 0 0 0 8.5 14.06l-6.14-1.58a.5.5 0 0 1 0-.96L8.5 9.94A2 2 0 0 0 9.94 8.5l1.58-6.14a.5.5 0 0 1 .96 0L14.06 8.5A2 2 0 0 0 15.5 9.94l6.14 1.58a.5.5 0 0 1 0 .96L15.5 14.06a2 2 0 0 0-1.44 1.44l-1.58 6.14a.5.5 0 0 1-.96 0z"/></symbol>
+      <linearGradient id="arb-g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f96bee"/><stop offset="1" stop-color="#ea2261"/></linearGradient>
+      <!-- Mark: two legs of one bet, offset so they only meet in the middle. -->
+      <symbol id="mark" viewBox="0 0 24 24"><path d="M3 9.5A3.5 3.5 0 0 1 6.5 6H21l-5 5H3Z" fill="#533afd"/><path d="M21 14.5a3.5 3.5 0 0 1-3.5 3.5H3l5-5h13Z" fill="url(#arb-g)"/></symbol>
+    </defs>
+  </svg>
+
   <!-- Login -->
   <div id="login" class="login" hidden>
-    <form id="login-form" class="login-card">
-      <div class="brand">ARB<span>/</span>FINDER</div>
-      <p class="dim">Enter the password you set as <code>APP_PASSWORD</code>.</p>
-      <input id="login-pw" type="password" autocomplete="current-password" placeholder="Password" required>
-      <button class="btn primary" type="submit">Unlock</button>
-      <p id="login-err" class="err" hidden></p>
+    <div class="mesh mesh-fade" aria-hidden="true"><canvas id="mesh"></canvas></div>
+    <form id="login-form" class="login-card panel-raised">
+      <span class="wordmark"><svg class="mark" width="26" height="26"><use href="#mark"/></svg>arb finder</span>
+      <div>
+        <h1 class="t-lg">Unlock the board</h1>
+        <p class="hint">Use the password you set as <code class="data">APP_PASSWORD</code> on the server.</p>
+      </div>
+      <label class="stack">
+        <span class="label">Password</span>
+        <input id="login-pw" class="field" type="password" autocomplete="current-password" required>
+      </label>
+      <button class="btn btn-primary btn-lg" type="submit">Unlock <svg class="i arrow"><use href="#i-arrow"/></svg></button>
+      <p id="login-err" class="notice" data-tone="danger" hidden></p>
     </form>
   </div>
 
   <div id="app" class="app" hidden>
-    <header class="top">
-      <div class="top-row">
-        <div class="brand">ARB<span>/</span>FINDER <small id="demo-tag" hidden>DEMO</small></div>
-        <button id="scan-btn" class="btn primary">Scan</button>
+    <header class="topbar" id="topbar">
+      <div class="shell bar">
+        <span class="wordmark"><svg class="mark" width="22" height="22"><use href="#mark"/></svg>arb finder <span id="demo-tag" class="pill" data-tone="active" hidden>Demo</span></span>
+
+        <nav class="tabs" aria-label="Sections">
+          <button data-tab="arbs" aria-current="page"><svg class="i"><use href="#i-arbs"/></svg><span>Arbs</span><b id="badge-arbs" class="count"></b></button>
+          <button data-tab="boosted"><svg class="i"><use href="#i-zap"/></svg><span>Boosted</span></button>
+          <button data-tab="sources"><svg class="i"><use href="#i-activity"/></svg><span>Sources</span><b id="badge-health" class="count"></b></button>
+          <button data-tab="settings"><svg class="i"><use href="#i-settings"/></svg><span>Settings</span></button>
+        </nav>
+
+        <div class="bar-end">
+          <button id="theme" class="icon-btn" type="button" aria-label="Switch theme"><svg class="i"><use href="#i-sun"/></svg></button>
+          <button id="scan-btn" class="btn btn-primary btn-sm"><svg class="i"><use href="#i-refresh"/></svg><span>Scan</span></button>
+        </div>
       </div>
-      <div class="status-row">
-        <span id="awake" class="pill"></span>
-        <span id="last-scan" class="dim"></span>
-      </div>
-      <div id="progress" class="progress" hidden><span class="bar"></span><span id="progress-text"></span></div>
     </header>
 
-    <main>
+    <div class="shell status">
+      <span id="awake" class="pill"></span>
+      <span id="last-scan" class="hint"></span>
+      <div id="progress" class="loader" role="status" hidden>
+        <span class="pixels" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+        <span id="progress-text" class="shimmer">Scanning…</span>
+      </div>
+    </div>
+
+    <main class="shell">
       <!-- ARBS -->
       <section id="tab-arbs" class="tab">
         <div class="toolbar">
-          <div class="chips" id="arb-filter">
-            <button class="chip on" data-f="all">All</button>
-            <button class="chip" data-f="boosted">★ Boosted</button>
-            <button class="chip" data-f="oddspapi">API</button>
-            <button class="chip" data-f="local">Scrapers</button>
+          <div class="seg" id="arb-filter" role="group" aria-label="Filter arbs">
+            <button type="button" data-f="all">All</button>
+            <button type="button" data-f="boosted"><svg class="i"><use href="#i-zap"/></svg>Boosted</button>
+            <button type="button" data-f="oddspapi">API</button>
+            <button type="button" data-f="local">Scrapers</button>
           </div>
-          <label class="total">Total <input id="total" type="number" inputmode="decimal" min="1" step="1" value="100"></label>
+          <label class="total"><span class="label">Total stake</span><input id="total" class="field num" type="number" inputmode="decimal" min="1" step="1" value="100"></label>
         </div>
         <div id="arb-list" class="list"></div>
       </section>
 
       <!-- BOOSTED -->
       <section id="tab-boosted" class="tab" hidden>
-        <div id="boost-head" class="note"></div>
-        <h2>Compared</h2>
+        <div id="boost-head"></div>
+        <h2 class="t-md section">Compared</h2>
         <div id="boost-list" class="list"></div>
-        <h2>Not compared</h2>
-        <div id="boost-unmatched" class="list"></div>
+        <h2 class="t-md section">Not compared</h2>
+        <div id="boost-unmatched" class="panel rows"></div>
       </section>
 
       <!-- SOURCES -->
       <section id="tab-sources" class="tab" hidden>
-        <div id="health" class="list"></div>
-        <div class="card">
-          <div class="row between">
-            <strong>AI doctor</strong>
-            <button id="doctor-btn" class="btn">Diagnose</button>
+        <div id="health" class="panel rows"></div>
+        <div class="panel pad">
+          <div class="head">
+            <h2 class="t-sm">AI doctor</h2>
+            <button id="doctor-btn" class="btn btn-secondary btn-sm"><svg class="i"><use href="#i-sparkles"/></svg><span>Diagnose</span></button>
           </div>
-          <pre id="doctor-out" class="doctor dim">Runs the checks above and asks Claude what to fix. Needs ANTHROPIC_API_KEY on the server.</pre>
+          <p id="doctor-out" class="doctor hint">Runs the checks above and asks Claude what to fix. Needs ANTHROPIC_API_KEY on the server.</p>
         </div>
-        <div class="card">
-          <strong>Last scan</strong>
-          <div id="scan-stats" class="stats"></div>
+        <div class="panel pad">
+          <h2 class="t-sm">Last scan</h2>
+          <dl id="scan-stats" class="kv"></dl>
         </div>
-        <details class="card">
-          <summary>Server log</summary>
-          <pre id="logs" class="logs"></pre>
+        <details class="panel pad">
+          <summary><h2 class="t-sm">Server log</h2><svg class="i chev"><use href="#i-chevron"/></svg></summary>
+          <pre id="logs" class="logs data"></pre>
         </details>
       </section>
 
       <!-- SETTINGS -->
       <section id="tab-settings" class="tab" hidden>
-        <div class="card">
-          <strong>Keep-alive window</strong>
-          <p id="win-text" class="dim"></p>
-          <div class="row gap">
-            <button class="btn" id="win-extend">+2 h</button>
-            <button class="btn" id="win-stop">Let it sleep</button>
+        <div class="panel pad">
+          <h2 class="t-sm">Keep-alive window</h2>
+          <p id="win-text" class="hint"></p>
+          <div class="actions">
+            <button class="btn btn-secondary btn-sm" id="win-extend">Add 2 hours</button>
+            <button class="btn btn-ghost btn-sm" id="win-stop">Let it sleep</button>
           </div>
         </div>
-        <form id="settings" class="card form">
-          <strong>Scan settings</strong>
-          <p class="dim small">Saved in memory until the server sleeps. To keep them, set the same values as environment variables on Render.</p>
-          <label>Bookmakers <small>(OddsPapi slugs, comma separated)</small><input name="bookmakers" autocapitalize="off" autocorrect="off" spellcheck="false"></label>
-          <fieldset><legend>Sports</legend><div id="sports" class="checks"></div></fieldset>
+        <form id="settings" class="panel pad form">
+          <div>
+            <h2 class="t-sm">Scan settings</h2>
+            <p class="hint">Kept in memory until the server restarts. To keep them, set the same values as environment variables on the server.</p>
+          </div>
+          <label class="stack"><span class="label">Bookmakers</span><input name="bookmakers" class="field data" autocapitalize="off" autocorrect="off" spellcheck="false"><span class="hint">OddsPapi slugs, comma separated</span></label>
+          <fieldset class="stack"><legend class="label">Sports</legend><div id="sports" class="checks"></div></fieldset>
           <div class="grid2">
-            <label>Min profit % for alerts<input name="minProfit" type="number" step="0.1" inputmode="decimal"></label>
-            <label>Look ahead (hours)<input name="lookaheadHours" type="number" step="1"></label>
-            <label>Skip events starting in (min)<input name="minLeadMinutes" type="number" step="1"></label>
-            <label>Max fixtures per sport<input name="maxFixturesPerSport" type="number" step="5"></label>
-            <label>Rescan every (min)<input name="scanIntervalMin" type="number" step="1"></label>
-            <label>Window length (hours)<input name="windowHours" type="number" step="0.25"></label>
+            <label class="stack"><span class="label">Min profit for alerts (%)</span><input name="minProfit" class="field num" type="number" step="0.1" inputmode="decimal"></label>
+            <label class="stack"><span class="label">Look ahead (hours)</span><input name="lookaheadHours" class="field num" type="number" step="1"></label>
+            <label class="stack"><span class="label">Skip events starting in (min)</span><input name="minLeadMinutes" class="field num" type="number" step="1"></label>
+            <label class="stack"><span class="label">Max fixtures per sport</span><input name="maxFixturesPerSport" class="field num" type="number" step="5"></label>
+            <label class="stack"><span class="label">Rescan every (min)</span><input name="scanIntervalMin" class="field num" type="number" step="1"></label>
+            <label class="stack"><span class="label">Window length (hours)</span><input name="windowHours" class="field num" type="number" step="0.25"></label>
           </div>
           <label class="check"><input name="skipIntegerLines" type="checkbox"> Skip whole-number lines (push risk)</label>
           <label class="check"><input name="alertBoostedOnly" type="checkbox"> Alert only for boosted arbs</label>
-          <button class="btn primary" type="submit">Save</button>
-          <p id="settings-msg" class="dim small"></p>
+          <div class="actions">
+            <button class="btn btn-primary" type="submit">Save settings</button>
+            <span id="settings-msg" class="hint"></span>
+          </div>
         </form>
-        <div class="card">
-          <strong>This device</strong>
-          <p class="dim small">Push alerts: <span id="alerts-state"></span></p>
-          <button class="btn" id="logout">Log out</button>
+        <div class="panel pad">
+          <h2 class="t-sm">This device</h2>
+          <p class="hint">Push alerts: <span id="alerts-state"></span></p>
+          <div class="actions"><button class="btn btn-secondary btn-sm" id="logout"><svg class="i"><use href="#i-logout"/></svg>Log out</button></div>
         </div>
       </section>
     </main>
-
-    <nav class="tabs">
-      <button data-tab="arbs" class="on"><span class="ico">⇄</span>Arbs<b id="badge-arbs"></b></button>
-      <button data-tab="boosted"><span class="ico">★</span>Boosted</button>
-      <button data-tab="sources"><span class="ico">◉</span>Sources<b id="badge-health"></b></button>
-      <button data-tab="settings"><span class="ico">⚙</span>Settings</button>
-    </nav>
   </div>
 
   <template id="arb-card">
-    <article class="arb">
+    <article class="arb panel">
       <div class="arb-top">
-        <span class="profit"></span>
-        <div class="arb-title"><div class="event"></div><div class="meta dim"></div></div>
+        <div class="arb-title"><div class="tags"></div><h3 class="event t-sm"></h3><div class="meta hint"></div></div>
+        <span class="profit num"></span>
       </div>
       <div class="legs"></div>
-      <div class="arb-foot dim"></div>
+      <div class="arb-foot"></div>
     </article>
   </template>
 
