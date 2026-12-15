@@ -175,3 +175,8 @@ test("BetSolutions events parse Turkish market and outcome names", () => {
   const [e] = plain(b.list());
   assert.deepEqual(e.markets.find((m) => m.type === "totals"), { type: "totals", line: 2.5, prices: { over: 1.75, under: 2 } });
 });
+
+test("the copy served by the app matches sites-userscript/", () => {
+  const served = readFileSync(fileURLToPath(new URL("../public/site-odds.user.js", import.meta.url)), "utf8");
+  assert.equal(served, src, "run: cp sites-userscript/site-odds.user.js hosted/public/");
+});

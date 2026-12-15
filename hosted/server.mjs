@@ -334,6 +334,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
             errors: scanRes.errors,
             usedFallback: scanRes.usedFallback,
             crash: scanRes.crash ?? null,
+            polymarket: scanRes.polymarket ?? null,
           }
         : null,
       arbs: arbs.slice(0, 300),
