@@ -239,3 +239,26 @@ test("alerts: stake-only setting skips arbs with no Stake leg", async () => {
   assert.equal(n, 2);
   assert.ok(sent.every((o) => !/X vs Y/.test(o.body)));
 });
+
+test("upload key endpoint needs the password", async () => {
+  const { app, call } = await start({ APP_PASSWORD: "pw", UPLOAD_KEY: "up", POLY_OFFLINE: "1" });
+  try {
+    assert.equal((await call("/api/upload-key", { key: "up" })).status, 401);
+    assert.deepEqual(await (await call("/api/upload-key", { key: "pw" })).json(), { uploadKey: "up", separate: true });
+  } finally {
+    app.close();
+  }
+});
+
+test("demo: a Stake boost is covered on the site feeds", async () => {
+  const { app, call } = await start({ DEMO: "1", APP_PASSWORD: "pw", POLY_OFFLINE: "1" });
+  try {
+    const state = await (await call("/api/state", { key: "pw" })).json();
+    const row = state.boostedChecks.find((c) => c.source === "feed" && c.boostedItem?.label === "Galatasaray");
+    assert.ok(row, "boost vs sites row present");
+    assert.ok(row.profitPct > 0);
+    assert.ok(state.arbs.some((a) => a.marketType === "boost-cover" && a.source === "feed"));
+  } finally {
+    app.close();
+  }
+});

@@ -23,7 +23,7 @@ import { createAlerter } from "./lib/alerts.mjs";
 import { healthChecks, aiDiagnosis } from "./lib/doctor.mjs";
 import { demoFetch, demoBoosted, demoFeeds } from "./lib/demo.mjs";
 import { fetchGames, evaluateBoosts } from "./lib/polymarket.mjs";
-import { cleanFeed, evaluateFeeds } from "./lib/feeds.mjs";
+import { cleanFeed, evaluateFeeds, evaluateBoostsFeeds } from "./lib/feeds.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, "public");
@@ -133,7 +133,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       state.lastScan = result;
       log(`scan done: ${result.arbs.length} arbs, ${result.boostedChecks.length} boosted checks, ${result.errors.length} errors`);
       for (const e of result.errors.slice(0, 5)) log(e.message, "error");
-      const alertable = [...result.arbs.filter((a) => !a.boosted || boostedFresh()), ...localArbs(), ...feedArbs()];
+      const alertable = [...result.arbs.filter((a) => !a.boosted || boostedFresh()), ...localArbs(), ...feedArbs(), ...siteBoostArbs()];
       await sendAlerts(alertable);
     } catch (e) {
       log(`scan crashed: ${e.stack || e.message}`, "error");
@@ -166,6 +166,18 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
     if (demo) for (const f of Object.values(state.feeds)) if (f.demo) f.scrapedAt = f.uploadedAt = now - 90_000;
     return evaluateFeeds(state.feeds, { now, maxAgeMin: s.feedMaxAgeMin, minLeadMinutes: s.minLeadMinutes, stakeBook: s.stakeSlug });
   }
+
+  /** Stake boosts covered on the site feeds (cheap, computed on demand). */
+  function feedBoostChecks(now = Date.now()) {
+    if (!state.boosted?.items?.length) return [];
+    const s = state.settings;
+    const fresh = Boolean(boostedFresh());
+    return evaluateBoostsFeeds(state.boosted.items, state.feeds, {
+      now, maxAgeMin: s.feedMaxAgeMin, minLeadMinutes: s.minLeadMinutes, stakeBook: s.stakeSlug, uploadedAt: state.boosted.uploadedAt,
+    }).map((r) => ({ ...r, boostedStale: !fresh }));
+  }
+
+  const siteBoostArbs = () => feedBoostChecks().filter((r) => r.profitPct > 0 && !r.boostedStale);
 
   function feedSummary(now = Date.now()) {
     const maxAge = state.settings.feedMaxAgeMin * 60_000;
@@ -293,7 +305,11 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       ...(scanRes?.arbs ?? []).map((a) => ({ ...a, boostedStale: a.boosted && !boostedFresh() })),
       ...localArbs(),
       ...feedArbs(snap.now),
-    ].sort((a, b) => b.profitPct - a.profitPct);
+    ];
+    const siteBoosts = feedBoostChecks(snap.now);
+    arbs.push(...siteBoosts.filter((r) => r.profitPct > 0));
+    arbs.sort((a, b) => b.profitPct - a.profitPct);
+    const boostedChecks = [...(scanRes?.boostedChecks ?? []), ...siteBoosts].sort((a, b) => (b.profitPct ?? -999) - (a.profitPct ?? -999));
     return {
       now: snap.now,
       demo,
@@ -316,7 +332,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
           }
         : null,
       arbs: arbs.slice(0, 300),
-      boostedChecks: scanRes?.boostedChecks ?? [],
+      boostedChecks: boostedChecks.slice(0, 400),
       unmatchedBoosted: scanRes?.unmatchedBoosted ?? [],
       boosted: state.boosted
         ? { uploadedAt: state.boosted.uploadedAt, count: state.boosted.items.length, fresh: Boolean(boostedFresh()), items: state.boosted.items.slice(0, 300) }
@@ -361,7 +377,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
           delete state.feedErrors[feed.book];
           const markets = feed.events.reduce((n, e) => n + e.markets.length, 0);
           log(`feed upload: ${feed.book} — ${feed.events.length} events, ${markets} markets`);
-          sendAlerts(feedArbs()).catch((e) => log(`feed alerts failed: ${e.message}`, "warn"));
+          sendAlerts([...feedArbs(), ...siteBoostArbs()]).catch((e) => log(`feed alerts failed: ${e.message}`, "warn"));
           return send(res, 200, { ok: true, book: feed.book, events: feed.events.length, markets });
         }
         if (p === "/api/stake/upload") {
@@ -383,6 +399,9 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       if (!safeEq(token, password)) return send(res, 401, { error: "unauthorized" });
 
       if (p === "/api/state" && req.method === "GET") return send(res, 200, publicState());
+
+      // For the userscript setup steps in Settings. Only someone with the password gets it.
+      if (p === "/api/upload-key" && req.method === "GET") return send(res, 200, { uploadKey, separate: Boolean(env.UPLOAD_KEY) });
 
       if (p === "/api/scan" && req.method === "POST") {
         openWindow();

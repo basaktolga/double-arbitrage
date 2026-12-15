@@ -145,10 +145,16 @@ export function demoFeeds(now = Date.now()) {
       { sport: "basketball", home: "Fenerbahçe Beko", away: "Anadolu Efes", startTime: st + 3600, markets: [
         { type: "moneyline", prices: { "1": 1.88, "2": 1.95 } },
       ] },
+      { sport: "soccer", home: "Galatasaray", away: "Fenerbahçe", startTime: st + 7200, markets: [
+        { type: "1x2", prices: { "1": 2.3, X: 3.6, "2": 3.0 } },
+      ] },
     ]),
     casinoper: mk("casinoper", [
       { sport: "soccer", home: "Besiktas", away: "Trabzonspor", startTime: st, markets: [
         { type: "1x2", prices: { "1": 2.0, X: 3.75, "2": 4.1 } },
+      ] },
+      { sport: "soccer", home: "Galatasaray SK", away: "Fenerbahce SK", startTime: st + 7200, markets: [
+        { type: "1x2", prices: { "1": 2.25, X: 3.8, "2": 2.95 } },
       ] },
     ]),
   };

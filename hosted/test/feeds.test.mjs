@@ -41,3 +41,41 @@ test("stale feeds and started events are ignored", () => {
   const a2 = cleanFeed({ book: "a", events: [{ home: "A", away: "B", startTime: Math.round(now / 1000) - 60, markets: [{ type: "moneyline", prices: { "1": 3, "2": 1.6 } }] }] }, now);
   assert.equal(evaluateFeeds({ a: a2, b: fresh }, { now }).length, 0);
 });
+
+test("Stake boosts are covered on the site feeds", async () => {
+  const { evaluateBoostsFeeds } = await import("../lib/feeds.mjs");
+  const now = Date.now();
+  const st = Math.floor(now / 1000) + 3 * 3600;
+  const feeds = {
+    hepbet: cleanFeed({ book: "hepbet", scrapedAt: now, events: [
+      { sport: "soccer", home: "Fenerbahçe", away: "Galatasaray", startTime: st, markets: [{ type: "1x2", prices: { "1": 2.9, X: 3.6, "2": 2.3 } }] },
+      { sport: "basketball", home: "Lakers", away: "Celtics", startTime: st, markets: [{ type: "moneyline", prices: { "1": 2.0, "2": 1.95 } }] },
+    ] }, now),
+    casinoper: cleanFeed({ book: "casinoper", scrapedAt: now, events: [
+      { sport: "soccer", home: "Galatasaray SK", away: "Fenerbahce SK", startTime: st, markets: [{ type: "1x2", prices: { "1": 2.25, X: 3.8, "2": 3.0 } }] },
+    ] }, now),
+    stake: cleanFeed({ book: "stake", scrapedAt: now, events: [
+      { sport: "soccer", home: "Galatasaray", away: "Fenerbahce", startTime: st, markets: [{ type: "1x2", prices: { "1": 2.1, X: 9.9, "2": 9.9 } }] },
+    ] }, now),
+  };
+  const items = [
+    { label: "Galatasaray", match: "Galatasaray vs Fenerbahce", oldOdds: 2.1, newOdds: 2.6 },
+    { label: "Boston Celtics", match: "Los Angeles Lakers vs Boston Celtics", oldOdds: 1.9, newOdds: 2.4 },
+    { label: "Combo: 3 favourites", match: "", newOdds: 5 },
+    { label: "Somebody", match: "Unknown FC vs Nobody FC", newOdds: 3 },
+  ];
+  const rows = evaluateBoostsFeeds(items, feeds, { now });
+  assert.equal(rows.length, 2);
+  const gs = rows.find((r) => r.boostedItem.label === "Galatasaray");
+  // draw at casinoper 3.8, Fenerbahçe at casinoper 3.0 (hepbet's 2.9 is lower); Stake's own odds never cover
+  const legs = Object.fromEntries(gs.legs.map((l) => [l.selection, [l.book, l.price]]));
+  assert.deepEqual(legs, { Galatasaray: ["stake ★", 2.6], Draw: ["casinoper", 3.8], Fenerbahce: ["casinoper", 3.0] });
+  assert.equal(gs.marketType, "boost-cover");
+  assert.ok(gs.profitPct > 1.5 && gs.profitPct < 2.5);
+  const nba = rows.find((r) => r.boostedItem.label === "Boston Celtics");
+  assert.equal(nba.market, "Winner (boost vs sites)");
+  assert.deepEqual(nba.legs.map((l) => [l.book, l.price]), [["stake ★", 2.4], ["hepbet", 2.0]]);
+  assert.ok(Math.abs(nba.legs.reduce((s, l) => s + l.share, 0) - 1) < 1e-9);
+  // stale feeds give no cover
+  assert.equal(evaluateBoostsFeeds(items, feeds, { now: now + 30 * 60_000, maxAgeMin: 20 }).length, 0);
+});

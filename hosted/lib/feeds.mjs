@@ -144,3 +144,97 @@ function describe(m) {
   const period = m.period && m.period !== "ft" ? ` (${m.period})` : "";
   return `${name}${line}${period}`;
 }
+
+/**
+ * Stake boosts (items from the boost userscript) against the site feeds: for each boost,
+ * the best cover for the other outcomes across every site that uploaded the same match.
+ * Returns rows in the common arb shape (source "feed", marketType "boost-cover"),
+ * one per boost that found a full cover, best first.
+ */
+export function evaluateBoostsFeeds(items, feeds, { now = Date.now(), maxAgeMin = 20, minLeadMinutes = 5, stakeBook = "stake", uploadedAt = null } = {}) {
+  const fresh = Object.values(feeds ?? {}).filter((f) => now - f.scrapedAt <= maxAgeMin * 60_000 && !String(f.book).startsWith(stakeBook));
+  const boostAge = uploadedAt ? Math.max(0, Math.round((now - uploadedAt) / 1000)) : null;
+  const rows = [];
+  for (const item of items ?? []) {
+    const pair = splitMatch(item.match);
+    const boosted = Number(item.newOdds);
+    if (!pair || !(boosted > 1)) continue;
+    const side = sideOf(item.label, pair);
+    if (!side) continue;
+    // cover candidates per outcome, in the boost's own home/away orientation
+    const c3 = { 1: [], X: [], 2: [] };
+    const c2 = { 1: [], 2: [] };
+    let found = null;
+    for (const f of fresh) {
+      const ageSec = Math.max(0, Math.round((now - f.scrapedAt) / 1000));
+      for (const ev of f.events) {
+        if (ev.startTime && ev.startTime * 1000 < now + minLeadMinutes * 60_000) continue;
+        const straight = Math.min(looseScore(pair.home, ev.home), looseScore(pair.away, ev.away));
+        const swapped = Math.min(looseScore(pair.home, ev.away), looseScore(pair.away, ev.home));
+        if (Math.max(straight, swapped) < MATCH) continue;
+        const flip = swapped > straight;
+        found ??= ev;
+        for (const m of ev.markets) {
+          if (m.period && m.period !== "ft") continue;
+          const slot = m.type === "1x2" ? c3 : m.type === "moneyline" ? c2 : null;
+          if (!slot) continue;
+          for (const [k, price] of Object.entries(m.prices)) {
+            const o = flip && (k === "1" || k === "2") ? (k === "1" ? "2" : "1") : k;
+            slot[o]?.push({ book: f.book, price, ageSec });
+          }
+        }
+      }
+    }
+    if (!found) continue;
+    const best = (list) => [...list].sort((a, b) => b.price - a.price || a.ageSec - b.ageSec)[0];
+    const others = side === "X" ? ["1", "2"] : ["1", "X", "2"].filter((k) => k !== side);
+    let covers = null;
+    let market = "";
+    if (others.every((k) => c3[k].length)) {
+      covers = others.map((k) => ({ k, ...best(c3[k]) }));
+      market = "Result (boost vs sites)";
+    } else if (side !== "X" && c2[side === "1" ? "2" : "1"].length) {
+      const k = side === "1" ? "2" : "1";
+      covers = [{ k, ...best(c2[k]) }];
+      market = "Winner (boost vs sites)";
+    }
+    if (!covers) continue;
+    const name = (k) => (k === "1" ? pair.home : k === "2" ? pair.away : "Draw");
+    const legs = [
+      { selection: item.label, book: `${stakeBook} ★`, price: boosted, oldPrice: item.oldOdds ?? null, boosted: true, limit: null, ageSec: boostAge },
+      ...covers.map((c) => ({ selection: name(c.k), outcome: c.k, book: c.book, price: c.price, boosted: false, limit: null, ageSec: c.ageSec })),
+    ];
+    const sumInv = legs.reduce((s, l) => s + 1 / l.price, 0);
+    for (const l of legs) l.share = 1 / l.price / sumInv;
+    rows.push({
+      source: "feed",
+      fixtureId: null,
+      event: `${pair.home} vs ${pair.away}`,
+      startTime: found.startTime,
+      sport: found.sport || "",
+      market,
+      marketType: "boost-cover",
+      complete: true,
+      sameBook: false,
+      profitPct: Math.round((1 / sumInv - 1) * 100000) / 1000,
+      sumInv,
+      boosted: true,
+      boostedMarket: true,
+      withStake: true,
+      legs,
+      maxTotal: null,
+      boostedItem: item,
+    });
+  }
+  return rows.sort((a, b) => b.profitPct - a.profitPct);
+}
+
+const DRAW_RE = /^(draw|tie|berabere|beraberlik|x)$/i;
+function sideOf(label, pair) {
+  const l = String(label ?? "").trim();
+  if (DRAW_RE.test(l)) return "X";
+  const s1 = looseScore(l, pair.home);
+  const s2 = looseScore(l, pair.away);
+  if (Math.max(s1, s2) < MATCH || s1 === s2) return null;
+  return s1 > s2 ? "1" : "2";
+}
