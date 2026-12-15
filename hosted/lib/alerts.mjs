@@ -2,6 +2,7 @@
 // read it, so use a long random topic.
 
 import { splitStakes } from "./arb.mjs";
+import { hasStakeLeg } from "../public/filters.mjs";
 
 export function createAlerter({ topic, server = "https://ntfy.sh", fetchImpl = globalThis.fetch, log = () => {} }) {
   const sent = new Map(); // key → profit at last alert
@@ -10,12 +11,13 @@ export function createAlerter({ topic, server = "https://ntfy.sh", fetchImpl = g
     return [a.source, a.fixtureId ?? a.event, a.marketId ?? a.market, ...a.legs.map((l) => `${l.book}@${l.outcomeId ?? l.selection}`)].join("|");
   }
 
-  async function notify(arbs, { minProfit, boostedOnly = false, total = 100 } = {}) {
+  async function notify(arbs, { minProfit, boostedOnly = false, stakeOnly = false, total = 100 } = {}) {
     if (!topic) return 0;
     let count = 0;
     for (const a of arbs) {
       if (a.profitPct < minProfit) continue;
       if (boostedOnly && !a.boosted) continue;
+      if (stakeOnly && !hasStakeLeg(a)) continue;
       if (a.sameBook) continue; // shown in the app with a warning, never pushed
       const k = keyOf(a);
       const prev = sent.get(k);

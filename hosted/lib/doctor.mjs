@@ -68,6 +68,19 @@ export function healthChecks(snap) {
     add("local", ageMin > 120 ? "warn" : "ok", `${l.count} local arbs, data ${fmtAge(ageMin)} old`, ageMin > 120 ? "Scraped odds this old are likely gone — rescrape before betting." : "");
   }
 
+  // ---- Site feeds (site userscript)
+  const feeds = snap.feeds ?? [];
+  if (!feeds.length) {
+    add("feeds", "off", "No site odds uploaded yet", "Install sites-userscript/site-odds.user.js, set the server URL and upload key, then tap Scan all sports on each site.");
+  }
+  for (const f of feeds) {
+    if (f.error) add("feeds", "error", `${f.book}: last upload rejected`, f.error.message);
+    else if (!f.uploadedAt) continue;
+    else if (f.events === 0) add("feeds", "warn", `${f.book}: 0 events in the last upload`, "The page layout or the site's odds feed changed. Use the userscript's Debug button on that site.");
+    else if (!f.fresh) add("feeds", "warn", `${f.book}: odds ${fmtAge(Math.round((snap.now - (f.scrapedAt ?? f.uploadedAt)) / 60000))} old`, `Older than ${s.feedMaxAgeMin} min, so this site is left out of arbs. Open the site and scan again, or turn Auto on.`);
+    else add("feeds", "ok", `${f.book}: ${f.events} events, ${f.markets} markets`, "");
+  }
+
   // ---- Keep-alive
   if (!snap.selfUrl) add("server", "warn", "Self-ping URL unknown", "RENDER_EXTERNAL_URL is not set (it is on Render). Without it the server sleeps ~15 min after your last visit.");
   else if (snap.window.until > snap.now) add("server", "ok", `Awake for ${fmtAge(Math.round((snap.window.until - snap.now) / 60000))} more`, `Scanning every ${s.scanIntervalMin} min.`);
@@ -94,6 +107,7 @@ const SYSTEM = `You are the doctor for a personal sports-arbitrage finder. You r
 - OddsPapi (licensed odds API) for most bookmakers,
 - Stake boosted odds uploaded by a userscript running in the user's own browser,
 - optional local scraper results uploaded from the user's PC,
+- per-site odds feeds uploaded by a second userscript from the user's own browser (one feed per betting site),
 - a small server on Render's free plan that stays awake only during short keep-alive windows.
 
 Diagnose what is wrong or degraded, most important first, and say exactly what the user should do (setting to change, key to re-copy, page to open). Be concrete and brief; the user reads this on a phone.

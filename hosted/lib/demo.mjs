@@ -1,6 +1,8 @@
 // DEMO=1: a fake OddsPapi responder so the app (and tests) run without an API key.
 // Prices are generated so a few markets are genuine arbs and most are not.
 
+import { cleanFeed } from "./feeds.mjs";
+
 const TEAMS = {
   10: [["Galatasaray", "Fenerbahce"], ["Arsenal", "Chelsea"], ["Real Madrid", "Sevilla"], ["Inter", "Napoli"], ["Besiktas", "Trabzonspor"]],
   11: [["Denver Nuggets", "Golden State Warriors"], ["Boston Celtics", "Miami Heat"], ["Anadolu Efes", "Fenerbahce Beko"]],
@@ -115,5 +117,39 @@ export function demoBoosted() {
       { label: "Galatasaray", match: "Galatasaray vs Fenerbahce", category: "soccer", oldOdds: 2.1, newOdds: 2.6, uplift: 23.8 },
       { label: "Combo: 3 favourites", match: "", category: "home", oldOdds: 4.2, newOdds: 5.0, uplift: 19 },
     ],
+  };
+}
+
+/** DEMO=1 site feeds: three books, one real cross-site arb and a Stake-only arb. */
+export function demoFeeds(now = Date.now()) {
+  const st = Math.floor(now / 1000) + 3 * 3600;
+  const mk = (book, events) => ({
+    ...cleanFeed({ book, scrapedAt: now - 90_000, events }, now - 90_000),
+    demo: true,
+  });
+  return {
+    stake: mk("stake", [
+      { sport: "soccer", home: "Besiktas", away: "Trabzonspor", startTime: st, markets: [
+        { type: "1x2", prices: { "1": 2.05, X: 3.5, "2": 3.9 } },
+        { type: "totals", line: 2.5, prices: { over: 1.78, under: 2.12 } },
+      ] },
+      { sport: "basketball", home: "Anadolu Efes", away: "Fenerbahce Beko", startTime: st + 3600, markets: [
+        { type: "moneyline", prices: { "1": 2.2, "2": 1.72 } },
+      ] },
+    ]),
+    hepbet: mk("hepbet", [
+      { sport: "soccer", home: "Beşiktaş JK", away: "Trabzonspor", startTime: st, markets: [
+        { type: "1x2", prices: { "1": 1.95, X: 3.3, "2": 4.6 } },
+        { type: "totals", line: 2.5, prices: { over: 1.98, under: 1.82 } },
+      ] },
+      { sport: "basketball", home: "Fenerbahçe Beko", away: "Anadolu Efes", startTime: st + 3600, markets: [
+        { type: "moneyline", prices: { "1": 1.88, "2": 1.95 } },
+      ] },
+    ]),
+    casinoper: mk("casinoper", [
+      { sport: "soccer", home: "Besiktas", away: "Trabzonspor", startTime: st, markets: [
+        { type: "1x2", prices: { "1": 2.0, X: 3.75, "2": 4.1 } },
+      ] },
+    ]),
   };
 }

@@ -25,8 +25,12 @@ export function envSettings(env = process.env) {
     alertBoostedOnly: env.ALERT_BOOSTED_ONLY === "1",
     polymarket: env.POLYMARKET !== "0",
     polyFeePct: num(env.POLY_FEE_PCT, 0),
+    feedMaxAgeMin: clampAge(num(env.FEED_MAX_AGE_MIN, 20)),
+    alertStakeOnly: env.ALERT_STAKE_ONLY === "1",
   };
 }
+
+const clampAge = (v) => Math.max(2, Math.min(240, Number(v)));
 
 const EDITABLE = {
   bookmakers: (v) => list(v).map((s) => s.toLowerCase()).slice(0, 40),
@@ -42,6 +46,9 @@ const EDITABLE = {
   alertBoostedOnly: (v) => v === true || v === "true" || v === "1",
   polymarket: (v) => v === true || v === "true" || v === "1",
   polyFeePct: (v) => Math.max(0, Math.min(10, Number(v))),
+  boostedMaxAgeMin: (v) => Math.max(5, Math.min(240, Number(v))),
+  feedMaxAgeMin: clampAge,
+  alertStakeOnly: (v) => v === true || v === "true" || v === "1",
 };
 
 /** Apply a partial update from the UI; returns the new settings and any rejected keys. */

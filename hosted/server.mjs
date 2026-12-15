@@ -21,14 +21,16 @@ import { cleanUpload } from "./lib/boosted.mjs";
 import { envSettings, applySettings } from "./lib/config.mjs";
 import { createAlerter } from "./lib/alerts.mjs";
 import { healthChecks, aiDiagnosis } from "./lib/doctor.mjs";
-import { demoFetch, demoBoosted } from "./lib/demo.mjs";
+import { demoFetch, demoBoosted, demoFeeds } from "./lib/demo.mjs";
 import { fetchGames, evaluateBoosts } from "./lib/polymarket.mjs";
+import { cleanFeed, evaluateFeeds } from "./lib/feeds.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, "public");
 const MAX_BODY = 3 * 1024 * 1024;
 const PING_EVERY_MS = 10 * 60_000;
 const UPLOAD_RESCAN_DEBOUNCE_MS = 2 * 60_000;
+const MAX_FEEDS = 60;
 
 const TYPES = {
   ".html": "text/html; charset=utf-8",
@@ -61,6 +63,8 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
     settings: envSettings(env),
     boosted: demo ? demoBoosted() : null, // { uploadedAt, items }
     local: null, // { uploadedAt, scrapedAt, arbs }
+    feeds: demo ? demoFeeds() : {}, // { [book]: cleaned feed } from the site userscript
+    feedErrors: {}, // { [book]: { at, message } } last rejected upload per book
     lastScan: null,
     running: false,
     progress: "",
@@ -129,10 +133,8 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       state.lastScan = result;
       log(`scan done: ${result.arbs.length} arbs, ${result.boostedChecks.length} boosted checks, ${result.errors.length} errors`);
       for (const e of result.errors.slice(0, 5)) log(e.message, "error");
-      const alertable = [...result.arbs.filter((a) => !a.boosted || boostedFresh()), ...localArbs()];
-      const n = await alerter.notify(alertable, { minProfit: state.settings.minProfit, boostedOnly: state.settings.alertBoostedOnly });
-      if (n) log(`sent ${n} alert(s)`);
-      state.alertsSent += n;
+      const alertable = [...result.arbs.filter((a) => !a.boosted || boostedFresh()), ...localArbs(), ...feedArbs()];
+      await sendAlerts(alertable);
     } catch (e) {
       log(`scan crashed: ${e.stack || e.message}`, "error");
       state.lastScan = { ...(state.lastScan ?? {}), crashedAt: Date.now(), crash: e.message };
@@ -145,6 +147,42 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
 
   function boostedFresh() {
     return state.boosted && Date.now() - state.boosted.uploadedAt <= state.settings.boostedMaxAgeMin * 60_000;
+  }
+
+  function alertOpts() {
+    const s = state.settings;
+    return { minProfit: s.minProfit, boostedOnly: s.alertBoostedOnly, stakeOnly: s.alertStakeOnly };
+  }
+
+  async function sendAlerts(arbs) {
+    const n = await alerter.notify(arbs, alertOpts());
+    if (n) log(`sent ${n} alert(s)`);
+    state.alertsSent += n;
+    return n;
+  }
+
+  function feedArbs(now = Date.now()) {
+    const s = state.settings;
+    if (demo) for (const f of Object.values(state.feeds)) if (f.demo) f.scrapedAt = f.uploadedAt = now - 90_000;
+    return evaluateFeeds(state.feeds, { now, maxAgeMin: s.feedMaxAgeMin, minLeadMinutes: s.minLeadMinutes, stakeBook: s.stakeSlug });
+  }
+
+  function feedSummary(now = Date.now()) {
+    const maxAge = state.settings.feedMaxAgeMin * 60_000;
+    const books = new Set([...Object.keys(state.feeds), ...Object.keys(state.feedErrors)]);
+    return [...books].sort().map((book) => {
+      const f = state.feeds[book];
+      const err = state.feedErrors[book];
+      return {
+        book,
+        uploadedAt: f?.uploadedAt ?? null,
+        scrapedAt: f?.scrapedAt ?? null,
+        events: f?.events.length ?? 0,
+        markets: f ? f.events.reduce((n, e) => n + e.markets.length, 0) : 0,
+        fresh: Boolean(f && now - f.scrapedAt <= maxAge),
+        error: err && (!f || err.at > f.uploadedAt) ? err : null,
+      };
+    });
   }
 
   function localArbs() {
@@ -240,6 +278,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       unknownBooks: unknownBooks(),
       boosted: state.boosted ? { uploadedAt: state.boosted.uploadedAt, count: state.boosted.items.length } : null,
       local: state.local ? { uploadedAt: state.local.uploadedAt, scrapedAt: state.local.scrapedAt, count: localArbs().length } : null,
+      feeds: feedSummary(),
       selfUrl,
       window: state.window,
       pingFailures: state.pingFailures,
@@ -253,6 +292,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
     const arbs = [
       ...(scanRes?.arbs ?? []).map((a) => ({ ...a, boostedStale: a.boosted && !boostedFresh() })),
       ...localArbs(),
+      ...feedArbs(snap.now),
     ].sort((a, b) => b.profitPct - a.profitPct);
     return {
       now: snap.now,
@@ -282,6 +322,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
         ? { uploadedAt: state.boosted.uploadedAt, count: state.boosted.items.length, fresh: Boolean(boostedFresh()), items: state.boosted.items.slice(0, 300) }
         : null,
       local: snap.local,
+      feeds: snap.feeds,
       health: healthChecks(snap),
       doctor: state.doctor,
       logs: logs.slice(-80),
@@ -301,9 +342,28 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       const token = bearer(req, url);
 
       // Uploads (userscript / local scrapers) use the upload key.
-      if (req.method === "POST" && (p === "/api/stake/upload" || p === "/api/local/upload")) {
+      if (req.method === "POST" && (p === "/api/stake/upload" || p === "/api/local/upload" || p === "/api/feed/upload")) {
         if (!(safeEq(token, uploadKey) || safeEq(token, password))) return send(res, 401, { error: "unauthorized" });
         const body = await readBody(req);
+        if (p === "/api/feed/upload") {
+          let feed;
+          try {
+            feed = cleanFeed(body);
+          } catch (e) {
+            const book = String(body?.book ?? "").slice(0, 40).toLowerCase().replace(/[^a-z0-9 ._★-]/g, "");
+            if (book) state.feedErrors[book] = { at: Date.now(), message: e.message };
+            throw e;
+          }
+          if (!state.feeds[feed.book] && Object.keys(state.feeds).length >= MAX_FEEDS) {
+            return send(res, 400, { error: `too many sites (max ${MAX_FEEDS})` });
+          }
+          state.feeds[feed.book] = feed;
+          delete state.feedErrors[feed.book];
+          const markets = feed.events.reduce((n, e) => n + e.markets.length, 0);
+          log(`feed upload: ${feed.book} — ${feed.events.length} events, ${markets} markets`);
+          sendAlerts(feedArbs()).catch((e) => log(`feed alerts failed: ${e.message}`, "warn"));
+          return send(res, 200, { ok: true, book: feed.book, events: feed.events.length, markets });
+        }
         if (p === "/api/stake/upload") {
           const items = cleanUpload(body);
           state.boosted = { uploadedAt: Date.now(), items };
@@ -358,6 +418,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
           unknownBooks: snap.unknownBooks,
           boosted: snap.boosted,
           local: snap.local,
+          feeds: snap.feeds,
           window: snap.window,
           recentLogs: logs.slice(-40),
         };
