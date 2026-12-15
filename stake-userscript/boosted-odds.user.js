@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Boosted Odds Finder
 // @description  Finds Stake boosted odds across every sport category and uploads them to your hosted Arb Finder
-// @version      1.0
+// @version      1.1
 // @match        *://searedup.com/*
 // @match        *://*.searedup.com/*
 // @match        *://stake.com/*
@@ -153,37 +153,67 @@
   }
 
   // ---------- upload ----------
-  function postText(url, body, key) {
+  function serverOrigin(input) {
+    let t = String(input || '').trim().replace(/\s+/g, '');
+    if (!t) return '';
+    if (!/^https?:\/\//i.test(t)) t = 'https://' + t;
+    try { const u = new URL(t); return /\./.test(u.hostname) || u.hostname === 'localhost' ? u.origin : ''; } catch (e) { return ''; }
+  }
+
+  function errorText(e, origin) {
+    const m = String((e && e.message) || e || '');
+    const host = origin ? new URL(origin).host : 'the server';
+    if (m === 'HTTP 401') return 'wrong upload key. Copy it again from Settings in the app.';
+    if (m === 'HTTP 404') return host + ' is not the Arb Finder. Check the address in Cloud.';
+    if (/^HTTP /.test(m)) return 'the server refused it (' + m + ').';
+    if (m === 'timeout') return host + ' did not answer in time. Open the app, let it wake up, then try again.';
+    return 'could not reach ' + host + '. Check the address in Cloud. On iPhone, allow Userscripts on all websites (Settings → Apps → Safari → Extensions → Userscripts).';
+  }
+
+  function pageFetch(url, body, key) {
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), 90000) : null;
+    return fetch(url, { method: 'POST', mode: 'cors', credentials: 'omit', headers: { 'Content-Type': 'application/json', 'X-Upload-Key': key }, body, signal: ctl ? ctl.signal : undefined })
+      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .catch((e) => { throw (e && e.name === 'AbortError') ? new Error('timeout') : (/^HTTP /.test(e.message) ? e : new Error('network error')); })
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  // Tries the userscript manager first, then a plain page request: Safari's Userscripts app
+  // can only reach hosts the extension is allowed on, and the server allows cross-site uploads.
+  async function postText(url, body, key) {
     const gm = (typeof GM_xmlhttpRequest === 'function') ? GM_xmlhttpRequest
       : (typeof GM !== 'undefined' && GM && GM.xmlHttpRequest) ? GM.xmlHttpRequest : null;
-    if (gm) {
-      return new Promise((resolve, reject) => {
+    if (!gm) return pageFetch(url, body, key);
+    try {
+      return await new Promise((resolve, reject) => {
         gm({
-          method: 'POST', url, data: body, headers: { 'Content-Type': 'application/json', 'X-Upload-Key': key },
+          method: 'POST', url, data: body, timeout: 90000, headers: { 'Content-Type': 'application/json', 'X-Upload-Key': key },
           onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(r.responseText) : reject(new Error('HTTP ' + r.status))),
           onerror: () => reject(new Error('network error')),
           ontimeout: () => reject(new Error('timeout')),
         });
       });
+    } catch (e) {
+      if (e.message !== 'network error') throw e;
+      return pageFetch(url, body, key);
     }
-    return fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Upload-Key': key }, body })
-      .then((r) => { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
   }
 
   async function upload(st) {
     const cfg = loadCfg();
-    if (!cfg.url || !cfg.key) return 'Cloud not set up (tap Cloud)';
+    const origin = serverOrigin(cfg.url);
+    if (!origin || !cfg.key) return 'Cloud not set up (tap Cloud)';
     const items = Object.values(st.results);
     if (!items.length) return 'Nothing to upload';
     try {
-      const base = cfg.url.replace(/\/+$/, '');
-      await postText(base + '/api/stake/upload', JSON.stringify({ scannedAt: Date.now(), items }), cfg.key);
+      await postText(origin + '/api/stake/upload', JSON.stringify({ scannedAt: Date.now(), items }), cfg.key);
       cfg.lastUpload = Date.now();
       cfg.lastUploadMsg = 'Uploaded ' + items.length + ' items';
       saveCfg(cfg);
       return cfg.lastUploadMsg;
     } catch (e) {
-      cfg.lastUploadMsg = 'Upload failed: ' + e.message;
+      cfg.lastUploadMsg = 'Upload failed: ' + errorText(e, origin);
       saveCfg(cfg);
       return cfg.lastUploadMsg;
     }
@@ -337,7 +367,7 @@
     if (url === null) return;
     const key = prompt('Upload key (UPLOAD_KEY on Render, or APP_PASSWORD if you did not set one):', cfg.key || '');
     if (key === null) return;
-    cfg.url = url.trim();
+    cfg.url = serverOrigin(url) || url.trim();
     cfg.key = key.trim();
     saveCfg(cfg);
   }

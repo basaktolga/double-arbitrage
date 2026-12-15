@@ -27,7 +27,17 @@ import { cleanFeed, evaluateFeeds, evaluateBoostsFeeds } from "./lib/feeds.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, "public");
-const MAX_BODY = 3 * 1024 * 1024;
+const MAX_BODY = 8 * 1024 * 1024;
+const UPLOAD_PATHS = new Set(["/api/stake/upload", "/api/local/upload", "/api/feed/upload", "/api/upload-check"]);
+// Uploads come from userscripts running on the betting sites. Safari's Userscripts app sends
+// them like a page request, so the upload routes answer cross-origin requests. They take the
+// upload key in a header and use no cookies.
+const UPLOAD_CORS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, POST, OPTIONS",
+  "access-control-allow-headers": "content-type, x-upload-key",
+  "access-control-max-age": "86400",
+};
 const PING_EVERY_MS = 10 * 60_000;
 const UPLOAD_RESCAN_DEBOUNCE_MS = 2 * 60_000;
 const MAX_FEEDS = 60;
@@ -264,14 +274,11 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
       const chunks = [];
       req.on("data", (c) => {
         size += c.length;
-        if (size > MAX_BODY) {
-          reject(Object.assign(new Error("body too large"), { status: 413 }));
-          req.destroy();
-          return;
-        }
-        chunks.push(c);
+        // Keep reading past the limit so the client gets a 413 and not a dropped connection.
+        if (size <= MAX_BODY) chunks.push(c);
       });
       req.on("end", () => {
+        if (size > MAX_BODY) return reject(Object.assign(new Error(`upload too large (${Math.round(size / 1024)} KB, max ${MAX_BODY / 1024 / 1024} MB)`), { status: 413 }));
         const raw = Buffer.concat(chunks).toString("utf8");
         if (!raw) return resolve({});
         try {
@@ -359,13 +366,24 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
 
     if (p === "/healthz") return send(res, 200, { ok: true, awakeUntil: state.window.until });
 
+    if (UPLOAD_PATHS.has(p)) {
+      for (const [k, v] of Object.entries(UPLOAD_CORS)) res.setHeader(k, v);
+      if (req.method === "OPTIONS") return send(res, 204, "");
+    }
+
     if (p.startsWith("/api/")) {
       if (!password) return send(res, 503, { error: "APP_PASSWORD is not set on the server" });
       const token = bearer(req, url);
 
+      // Lets a userscript test its address and key without uploading anything.
+      if (p === "/api/upload-check" && req.method === "GET") {
+        if (!(safeEq(token, uploadKey) || safeEq(token, password))) return send(res, 401, { error: "wrong upload key" });
+        return send(res, 200, { ok: true });
+      }
+
       // Uploads (userscript / local scrapers) use the upload key.
       if (req.method === "POST" && (p === "/api/stake/upload" || p === "/api/local/upload" || p === "/api/feed/upload")) {
-        if (!(safeEq(token, uploadKey) || safeEq(token, password))) return send(res, 401, { error: "unauthorized" });
+        if (!(safeEq(token, uploadKey) || safeEq(token, password))) return send(res, 401, { error: "wrong upload key" });
         const body = await readBody(req);
         if (p === "/api/feed/upload") {
           let feed;

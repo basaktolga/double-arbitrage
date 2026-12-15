@@ -7,7 +7,7 @@ import vm from "node:vm";
 import { fileURLToPath } from "node:url";
 
 const src = readFileSync(fileURLToPath(new URL("../../sites-userscript/site-odds.user.js", import.meta.url)), "utf8");
-const sandbox = { module: { exports: {} }, TextDecoder, console };
+const sandbox = { module: { exports: {} }, TextDecoder, URL, console };
 vm.runInNewContext(src, sandbox, { filename: "site-odds.user.js" });
 const U = sandbox.module.exports;
 
@@ -179,4 +179,24 @@ test("BetSolutions events parse Turkish market and outcome names", () => {
 test("the copy served by the app matches sites-userscript/", () => {
   const served = readFileSync(fileURLToPath(new URL("../public/site-odds.user.js", import.meta.url)), "utf8");
   assert.equal(served, src, "run: cp sites-userscript/site-odds.user.js hosted/public/");
+});
+
+test("the server address is cleaned up from whatever was typed", () => {
+  assert.equal(U.serverOrigin("arb-finder-x09a.onrender.com"), "https://arb-finder-x09a.onrender.com");
+  assert.equal(U.serverOrigin(" https://arb-finder-x09a.onrender.com/ "), "https://arb-finder-x09a.onrender.com");
+  assert.equal(U.serverOrigin("https://arb-finder-x09a.onrender.com/site-odds.user.js#x"), "https://arb-finder-x09a.onrender.com");
+  assert.equal(U.serverOrigin("HTTPS://Arb.example.com"), "https://arb.example.com");
+  assert.equal(U.serverOrigin("http://localhost:10000/api"), "http://localhost:10000");
+  assert.equal(U.serverOrigin("not a url"), "");
+  assert.equal(U.serverOrigin(""), "");
+});
+
+test("upload errors say what went wrong", () => {
+  const o = "https://arb.example.com";
+  assert.match(U.uploadErrorText(new Error("HTTP 401"), o), /Wrong upload key/);
+  assert.match(U.uploadErrorText(new Error("HTTP 413"), o), /Too much data/);
+  assert.match(U.uploadErrorText(new Error("HTTP 404"), o), /not the Arb Finder/);
+  assert.match(U.uploadErrorText(new Error("HTTP 502"), o), /server failed/);
+  assert.match(U.uploadErrorText(new Error("timeout"), o), /arb\.example\.com did not answer.*wake/);
+  assert.match(U.uploadErrorText(new Error("network error"), o), /Could not reach arb\.example\.com.*all websites/);
 });

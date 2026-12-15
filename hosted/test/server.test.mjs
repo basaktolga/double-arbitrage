@@ -262,3 +262,29 @@ test("demo: a Stake boost is covered on the site feeds", async () => {
     app.close();
   }
 });
+
+test("uploads answer cross-origin requests, check the key, and refuse oversize bodies with 413", async () => {
+  const { app, base, call } = await start({ APP_PASSWORD: "pw", UPLOAD_KEY: "up", POLY_OFFLINE: "1" });
+  try {
+    const pre = await call("/api/feed/upload", { method: "OPTIONS", headers: { origin: "https://stake.com", "access-control-request-method": "POST", "access-control-request-headers": "content-type,x-upload-key" } });
+    assert.equal(pre.status, 204);
+    assert.equal(pre.headers.get("access-control-allow-origin"), "*");
+    assert.match(pre.headers.get("access-control-allow-headers"), /x-upload-key/);
+
+    const wrong = await call("/api/upload-check", { headers: { "x-upload-key": "nope" } });
+    assert.equal(wrong.status, 401);
+    assert.equal(wrong.headers.get("access-control-allow-origin"), "*");
+    assert.equal((await wrong.json()).error, "wrong upload key");
+    assert.equal((await call("/api/upload-check", { headers: { "x-upload-key": "up" } })).status, 200);
+
+    // The page API stays same-origin only.
+    assert.equal((await call("/api/state", { key: "pw" })).headers.get("access-control-allow-origin"), null);
+
+    const big = "x".repeat(9 * 1024 * 1024);
+    const r = await fetch(base + "/api/feed/upload", { method: "POST", headers: { "x-upload-key": "up", "content-type": "application/json" }, body: big });
+    assert.equal(r.status, 413);
+    assert.match((await r.json()).error, /too large/);
+  } finally {
+    app.close();
+  }
+});

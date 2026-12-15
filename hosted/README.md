@@ -72,6 +72,11 @@ copy buttons.
 2. Open the userscript link above. Tampermonkey shows an install page; click **Install**.
 3. Open a site, click **Odds**, then **Cloud setup**, and paste the server URL and key.
 
+**If an upload fails:** tap **Odds → Test connection**. It checks the address and key without
+uploading and says what is wrong: a wrong key, a server that is still waking up, or an address it
+cannot reach. On iPhone the most common cause is Userscripts allowed only on some sites: set
+Settings → Apps → Safari → Extensions → Userscripts → All Websites to Allow.
+
 **Using it:** on a site's sports page tap **Odds → Scan this page**, or **Scan all sports**
 to walk the sports one page at a time. **Auto: on** rescans while the page stays open.
 If a site uploads nothing, tap **Debug** and send the copied text, as `PLATFORMS.md`

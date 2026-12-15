@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Site Odds Uploader
 // @description  Reads pre-match odds (1X2, Total 2.5, moneyline, BTTS) on Stake and the supported betting sites and uploads them to your hosted Arb Finder. Never places bets.
-// @version      1.0
+// @version      1.1
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
@@ -450,7 +450,34 @@
     return added;
   }
 
-  const PURE = { brandFor, platformHostFor, toUnix, FeedBuilder, parseStakeRows, decodeDigitain, parseDigitain, digitainIds, parseBetby, parseSwarm, parseLsports, parseBetSolutions };
+  /** The server's origin from whatever was typed: adds https://, drops paths and spaces. '' when unusable. */
+  function serverOrigin(input) {
+    let t = String(input || '').trim().replace(/\s+/g, '');
+    if (!t) return '';
+    if (!/^https?:\/\//i.test(t)) t = 'https://' + t;
+    try {
+      const u = new URL(t);
+      if (!/\./.test(u.hostname) && u.hostname !== 'localhost') return '';
+      return u.origin;
+    } catch (e) { return ''; }
+  }
+
+  /** A plain-words reason for a failed upload or connection test. */
+  function uploadErrorText(err, origin) {
+    const m = String((err && err.message) || err || '');
+    const host = (() => { try { return new URL(origin).host; } catch (e) { return origin || 'the server'; } })();
+    const status = Number((m.match(/^HTTP (\d{3})/) || [])[1]);
+    if (status === 401) return 'Wrong upload key. Copy it again from Settings in the app, then tap Cloud setup.';
+    if (status === 413) return 'Too much data for one upload. Tap Stop, then Scan this page on fewer pages.';
+    if (status === 404) return `${host} answered but is not the Arb Finder. Check the address in Cloud setup.`;
+    if (status === 503) return 'The server has no APP_PASSWORD set. Add it in the Render environment.';
+    if (status >= 500) return `The server failed (HTTP ${status}). Open the app's Sources screen and try again.`;
+    if (status) return `The server refused the upload (HTTP ${status}).`;
+    if (/timeout/i.test(m)) return `${host} did not answer in time. A sleeping Render server takes about a minute to wake: open the app, wait for it to load, then try again.`;
+    return `Could not reach ${host}. Check the address in Cloud setup. On iPhone, also allow Userscripts on all websites (Settings → Apps → Safari → Extensions → Userscripts).`;
+  }
+
+  const PURE = { serverOrigin, uploadErrorText, brandFor, platformHostFor, toUnix, FeedBuilder, parseStakeRows, decodeDigitain, parseDigitain, digitainIds, parseBetby, parseSwarm, parseLsports, parseBetSolutions };
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     if (typeof module !== 'undefined') module.exports = PURE;
     return;
@@ -511,23 +538,42 @@
   // ───────────────────────── network helpers ─────────────────────────
   const gmx = (typeof GM_xmlhttpRequest === 'function') ? GM_xmlhttpRequest
     : (typeof GM !== 'undefined' && GM && GM.xmlHttpRequest) ? GM.xmlHttpRequest : null;
-  function request(method, url, { body, headers, binary } = {}) {
-    if (gmx) {
+  function request(method, url, { body, headers, binary, timeout = 20000, viaPage = false } = {}) {
+    if (gmx && !viaPage) {
       return new Promise((resolve, reject) => {
-        gmx({
-          method, url, data: body, headers: headers || {}, timeout: 20000,
-          responseType: binary ? 'arraybuffer' : undefined,
-          anonymous: false,
+        const opts = {
+          method, url, headers: headers || {}, timeout,
           onload: (r) => (r.status >= 200 && r.status < 300 ? resolve(binary ? new Uint8Array(r.response) : r.responseText) : reject(new Error('HTTP ' + r.status))),
           onerror: () => reject(new Error('network error')),
           ontimeout: () => reject(new Error('timeout')),
-        });
+        };
+        if (body !== undefined) opts.data = body;
+        if (binary) opts.responseType = 'arraybuffer';
+        gmx(opts);
       });
     }
-    return fetch(url, { method, body, headers, credentials: 'include' }).then(async (r) => {
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      return binary ? new Uint8Array(await r.arrayBuffer()) : r.text();
-    });
+    // Page fetch: same-origin site APIs send cookies; the Arb Finder upload routes allow CORS without them.
+    const ctl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctl ? setTimeout(() => ctl.abort(), timeout) : null;
+    return fetch(url, { method, body, headers, credentials: viaPage ? 'omit' : 'include', mode: 'cors', signal: ctl ? ctl.signal : undefined })
+      .then(async (r) => {
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return binary ? new Uint8Array(await r.arrayBuffer()) : r.text();
+      })
+      .catch((e) => { throw (e && e.name === 'AbortError') ? new Error('timeout') : (/^HTTP /.test(e.message) ? e : new Error('network error')); })
+      .finally(() => { if (timer) clearTimeout(timer); });
+  }
+
+  /** Calls the Arb Finder. Tries the userscript manager first, then a plain page request,
+   *  because Safari's Userscripts app can only reach hosts the extension is allowed on. */
+  async function arbRequest(method, origin, path, key, body) {
+    const opts = { body, headers: Object.assign({ 'X-Upload-Key': key }, body ? { 'Content-Type': 'application/json' } : {}), timeout: 90000 };
+    try {
+      return await request(method, origin + path, opts);
+    } catch (e) {
+      if (!gmx || e.message !== 'network error') throw e;
+      return request(method, origin + path, Object.assign({}, opts, { viaPage: true }));
+    }
   }
   const getJsonUrl = async (url) => JSON.parse(await request('GET', url));
   /** URLs this page (or iframe) already requested, newest last. */
@@ -811,17 +857,19 @@
   async function upload() {
     const cfg = await loadCfg();
     const feed = await loadFeed();
-    if (!cfg.url || !cfg.key) { log('Cloud not set up: tap Cloud setup'); return; }
+    const origin = serverOrigin(cfg.url);
+    if (!origin || !cfg.key) { log('Cloud not set up: tap Cloud setup'); return; }
     const events = Object.values(feed.events).map(({ seenAt, ...e }) => e);
     if (!events.length) { log('Nothing to upload yet'); return; }
     const body = JSON.stringify({ book: here.brand, scrapedAt: feed.lastScan || Date.now(), events });
     try {
-      const res = JSON.parse(await request('POST', cfg.url.replace(/\/+$/, '') + '/api/feed/upload', { body, headers: { 'Content-Type': 'application/json', 'X-Upload-Key': cfg.key } }));
+      const res = JSON.parse(await arbRequest('POST', origin, '/api/feed/upload', cfg.key, body));
       feed.status = { at: Date.now(), events: res.events, markets: res.markets, errors: feed.lastErrors || 0, msg: 'Uploaded' };
       log(`Uploaded ${res.events} events, ${res.markets} markets as "${here.brand}"`);
     } catch (e) {
-      feed.status = { at: Date.now(), events: 0, markets: 0, errors: feed.lastErrors || 0, msg: 'Upload failed: ' + e.message };
-      log('Upload failed: ' + e.message);
+      const why = uploadErrorText(e, origin);
+      feed.status = { at: Date.now(), events: 0, markets: 0, errors: feed.lastErrors || 0, msg: 'Upload failed: ' + why };
+      log('Upload failed: ' + why);
     }
     await setJson(FEED_KEY, feed);
     renderStatus();
@@ -944,9 +992,25 @@
     if (url === null) return;
     const key = prompt('Upload key (Settings → Userscript setup in the app):', cfg.key || '');
     if (key === null) return;
-    cfg.url = url.trim();
+    cfg.url = serverOrigin(url) || url.trim();
     cfg.key = key.trim();
     await setJson(CFG_KEY, cfg);
+    await testCloud();
+  }
+
+  /** Checks the address and key without uploading anything. */
+  async function testCloud() {
+    const cfg = await loadCfg();
+    const origin = serverOrigin(cfg.url);
+    if (!origin) { log('That address does not look right. Use the one the app shows, like https://arb-finder.onrender.com'); return; }
+    if (!cfg.key) { log('The upload key is empty. Copy it from Settings in the app.'); return; }
+    log(`Checking ${new URL(origin).host}…`);
+    try {
+      await arbRequest('GET', origin, '/api/upload-check', cfg.key);
+      log('Connected. Address and upload key are right.');
+    } catch (e) {
+      log('Connection test failed: ' + uploadErrorText(e, origin));
+    }
   }
 
   async function debugDump() {
@@ -974,6 +1038,7 @@
     panel.appendChild(mkBtn('Scan this page', scanAndUpload));
     panel.appendChild(mkBtn('Scan all sports', () => { panel.remove(); panel = null; startCrawl(); }));
     panel.appendChild(mkBtn('Cloud setup', async () => { await setupCloud(); renderStatus(); }));
+    panel.appendChild(mkBtn('Test connection', async () => { await testCloud(); renderStatus(); }));
     panel.appendChild(mkBtn(cfg.auto ? 'Auto: on' : 'Auto: off', async () => {
       const c = await loadCfg();
       if (!c.auto) {
