@@ -14,6 +14,7 @@ match from several bookmakers and comparing over/under lines.
 |---|---|
 | `hosted/` | **Hosted arb finder** (Render): site odds feeds, Stake boosts, Polymarket, optional OddsPapi and scraper results; phone UI, alerts, doctor. See `hosted/README.md` |
 | `sites-userscript/` | Userscript that uploads Stake's and the smaller sites' odds to the hosted app. See `sites-userscript/PLATFORMS.md` |
+| `local-tool/` | Windows tool: opens each site's current mirror in a real browser on your PC, reads the odds and uploads them to the hosted app (Bets10, 1xBet platform and the userscript sites). See `local-tool/README.md` and `RECON.md` |
 | `stake-userscript/` | Safari/Userscripts script that collects Stake's boosted odds and uploads them to the hosted app |
 | `render.yaml` | Render Blueprint for `hosted/` |
 | `console/` | Local web control panel — run scrapers, edit mirror URLs, browse matches and arbs |

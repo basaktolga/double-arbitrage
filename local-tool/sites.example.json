@@ -1,0 +1,19 @@
+{
+  "_help": "Copy this file to sites.json and edit that copy. Paste each site's current mirror address in `url` (any page of the site works; the tool walks to the sport pages itself). Set `enabled` to false for sites you don't want. `book` is the name the app shows. `platform` tells the tool which reader to use: obg (Bets10), xbet (1xBet, Betandyou, Betwinner, Melbet), stake, betconstruct, digitain, pronet, betby, betsolutions.",
+  "server": "https://arb-finder-x09a.onrender.com",
+  "headless": false,
+  "maxPagesPerSite": 25,
+  "siteTimeoutMin": 6,
+  "sites": [
+    { "book": "bets10", "platform": "obg", "url": "https://www.10057bets10.com/en/sportsbook/football", "enabled": true },
+    { "book": "betandyou", "platform": "xbet", "url": "https://betandyou-42599.top/en/line/football", "enabled": true },
+    { "book": "1xbet", "platform": "xbet", "url": "https://PASTE-1XBET-MIRROR/en/line/football", "enabled": false },
+    { "book": "stake", "platform": "stake", "url": "https://stake.com/sports/soccer", "enabled": false },
+    { "book": "hepbet", "platform": "betconstruct", "url": "https://PASTE-HEPBET-MIRROR/", "enabled": false },
+    { "book": "casinoper", "platform": "digitain", "url": "https://PASTE-CASINOPER-MIRROR/", "enabled": false },
+    { "book": "exonbet", "platform": "digitain", "url": "https://PASTE-EXONBET-MIRROR/en/sport/pre-match/?sport=1", "enabled": false },
+    { "book": "tulipbet", "platform": "pronet", "url": "https://PASTE-TULIPBET-MIRROR/", "enabled": false },
+    { "book": "privebet", "platform": "betby", "url": "https://PASTE-PRIVEBET-MIRROR/", "enabled": false },
+    { "book": "dumanbet", "platform": "betsolutions", "url": "https://PASTE-DUMANBET-MIRROR/tr/Sports/BSBetting?type=sport", "enabled": false }
+  ]
+}

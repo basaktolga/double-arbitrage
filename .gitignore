@@ -23,3 +23,10 @@ website/
 # Runner output and secrets
 data/
 .env
+
+# Local odds tool (local-tool/)
+local-tool/sites.json
+local-tool/upload-key.txt
+local-tool/out/
+local-tool/.profile/
+recon/**/*.har
