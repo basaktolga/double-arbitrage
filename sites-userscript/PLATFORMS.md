@@ -34,6 +34,8 @@ Status of each platform as of this version:
 | Pronet | LSports-style REST JSON | No, built from the known LSports shape |
 | Betby | SptPub JSON | No, built from `rainbet-scraper/` |
 | BetSolutions | SignalR hub | No, built from `betsolutions-scraper/` |
+| Betsson OBG (Bets10) | widget JSON with `x-sb-*` headers | No, built from `bson-scraper/` |
+| 1xBet platform (1xBet, Betandyou, Betwinner, Melbet) | LineFeed JSON | No, built from `bwin-scraper/` |
 | Eris Gaming | GraphQL | No reader yet |
 
 The build browser sits in the United States. Rainbet showed its "not available in the United
@@ -148,6 +150,38 @@ phone with **Debug** if it uploads nothing.
 - **Source:** a GraphQL API. No reader yet, because no request or response could be captured
   from here. On a league page, tap **Debug** and send the copied text; it lists the requests the
   page made, which is enough to write the reader.
+
+## Betsson OBG (Bets10, book `bets10`)
+
+- **Source:** `https://<mirror>/api/sb/v1/widgets/...`, the JSON the sportsbook loads. The API refuses
+  calls without the page's `x-sb-*` headers. The userscript records them from the page's own requests
+  (XHR and fetch are wrapped from the moment the script loads); the local tool reads them from the
+  browser's request log and hands them over in `window.__SOUP_OBG_HEADERS__`.
+- **Reading:** the reader sends again the widget requests the page made (up to 40, not live), then for
+  listed events that came without odds asks `event/v2?eventId=<id>&subTabs=133` for the market ids of
+  the main markets and `event-market/v1?marketids=...` for their odds (up to 80 events), as
+  `bson-scraper/main.py` did.
+- **Shape:** `data.events[] { id, label "Home - Away" or participants[{ label, side }], startDate }`,
+  `data.markets[] { id, eventId, marketFriendlyName }`, `data.marketSelections[] { marketId, label, odds, sortOrder }`.
+- **Mapping:** `Match Result` / `Maç Sonucu` (3 selections) → 1X2; a 2-selection `Match Winner` → moneyline;
+  `Total Goals` / `Toplam Gol` with labels `Over 2.5` / `Under 2.5` (`Üst` / `Alt`) → totals;
+  `Both Teams To Score` / `Karşılıklı Gol` (`Yes` / `No`, `Evet` / `Hayır`) → BTTS. Half, team, corner,
+  card and handicap markets are skipped.
+- **Walk:** `/en/sportsbook/football`, `/basketball`, `/tennis`, `/ice-hockey` and league links under them.
+
+## 1xBet platform (1xBet, Betandyou, Betwinner, Melbet)
+
+- **Source:** `https://<mirror>/service-api/LineFeed/...`. The reader takes `partner`, `country` and `gr`
+  from the LineFeed requests the page made, then calls
+  `Get1x2_VZip?sports=<1|3|4|2>&count=1000&lng=en&mode=4&getEmpty=true` for soccer, basketball, tennis
+  and ice hockey, sends again up to 20 of the page's own LineFeed requests, and calls
+  `GetGameZip?id=<game>&...&isSubGames=true&GroupEvents=true&grMode=4` for up to 120 games.
+- **Shape:** games `{ I, O1, O2, S (unix s), SI (sport id) }` with odds `{ T, C, P, G }` in `E`, `AE[].ME`
+  or `GE[].E[][]`.
+- **Mapping (`T`):** 1 / 2 / 3 → 1X2; 9 / 10 with `P` = line → totals over / under; 180 / 181 → BTTS
+  yes / no; 401 / 402 → moneyline. These codes come from the platform's usual layout and need checking
+  on a live reply (see `RECON.md`).
+- **Sports (`SI`):** 1 soccer, 2 ice hockey, 3 basketball, 4 tennis, 56 MMA.
 
 ---
 

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         Site Odds Uploader
 // @description  Reads pre-match odds (1X2, Total 2.5, moneyline, BTTS) on Stake and the supported betting sites and uploads them to your hosted Arb Finder. Never places bets.
-// @version      1.1
+// @version      1.2
 // @match        *://*/*
 // @grant        GM_xmlhttpRequest
 // @grant        GM.xmlHttpRequest
@@ -26,6 +26,8 @@
  *   pronet        LSports-style JSON from sb.<domain>/v1/..., same way
  *   betconstruct  its own swarm WebSocket session (request_session + get), using the site's config
  *   betsolutions  the SignalR "clienthub" (getSports / getEvents / GetEventMarkets)
+ *   obg           Bets10's sportsbook JSON (/api/sb/v1/widgets/...), sent again with the page's x-sb-* headers
+ *   xbet          1xBet-platform LineFeed JSON (1xBet, Betandyou, Betwinner, Melbet mirrors)
  *   eris          no reader yet: use Debug to copy what the page loads
  *
  * Everything parsed is uploaded as  { book, scrapedAt, events: [{ sport, home, away, startTime,
@@ -70,6 +72,13 @@
     { brand: 'rainbet', platform: 'betby', host: /(^|\.)rainbet\.com$/ },
     // BetSolutions
     { brand: 'dumanbet', platform: 'betsolutions', host: /(^|\.)dumanbet\d*\./ },
+    // Betsson OBG (Bets10 numbered mirrors such as www.10057bets10.com)
+    { brand: 'bets10', platform: 'obg', host: /(^|\.)\d*bets10\d*\./ },
+    // 1xBet platform (mirrors like betandyou-42599.top, betwinner-52364.pro)
+    { brand: '1xbet', platform: 'xbet', host: /(^|\.)1x-?bet[-\d]*\./ },
+    { brand: 'betandyou', platform: 'xbet', host: /(^|\.)betandyou[-\d]*\./ },
+    { brand: 'betwinner', platform: 'xbet', host: /(^|\.)betwinner[-\d]*\./ },
+    { brand: 'melbet', platform: 'xbet', host: /(^|\.)melbet[-\d]*\./ },
   ];
 
   // Sportsbook iframes. The brand comes from the parent page (document.referrer).
@@ -450,6 +459,139 @@
     return added;
   }
 
+  // ── 1xBet platform (LineFeed): games carry O1/O2 (teams), S (start, unix s), SI/SN (sport) and
+  //    odds as { T: outcome type, C: decimal odds, P: line, G: group } in E, AE[].ME or GE[].E[][] ──
+  const XBET_SPORTS = { 1: 'soccer', 2: 'ice-hockey', 3: 'basketball', 4: 'tennis', 56: 'mma' };
+  function xbetOdds(g) {
+    const out = [];
+    const push = (o, grp) => { if (o && o.T != null && o.C != null) out.push({ T: Number(o.T), C: o.C, P: o.P, G: Number(o.G != null ? o.G : grp) }); };
+    for (const o of g.E || []) Array.isArray(o) ? o.forEach((x) => push(x)) : push(o);
+    for (const a of g.AE || []) for (const o of a.ME || []) push(o, a.G);
+    for (const ge of g.GE || []) for (const row of ge.E || []) (Array.isArray(row) ? row : [row]).forEach((x) => push(x, ge.G));
+    return out;
+  }
+  function xbetGames(json) {
+    const out = [];
+    const walk = (o, d) => {
+      if (!o || typeof o !== 'object' || d > 6) return;
+      if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+      if (typeof o.O1 === 'string' && typeof o.O2 === 'string') { out.push(o); return; }
+      for (const k of ['Value', 'value', 'Data', 'data', 'items', 'games', 'G']) if (o[k] && typeof o[k] === 'object') walk(o[k], d + 1);
+    };
+    walk(json, 0);
+    return out;
+  }
+  function parseXbet(json, fb, now = Date.now()) {
+    let added = 0;
+    for (const g of xbetGames(json)) {
+      try {
+        const st = toUnix(g.S);
+        if (!st || st * 1000 <= now) continue; // pre-match only
+        const sport = XBET_SPORTS[g.SI] || clean(g.SN || g.SE || '').toLowerCase().replace(/\s+/g, '-');
+        const ev = fb.event(sport, g.O1E || g.O1, g.O2E || g.O2, st);
+        if (!ev) continue;
+        const odds = xbetOdds(g);
+        const t = (type, line) => { const o = odds.find((x) => x.T === type && (line == null || Number(x.P) === line)); return o ? o.C : undefined; };
+        if (fb.market(ev, '1x2', { 1: t(1), X: t(2), 2: t(3) })) added++;
+        if (fb.market(ev, 'moneyline', { 1: t(401), 2: t(402) })) added++;
+        if (fb.market(ev, 'btts', { yes: t(180), no: t(181) })) added++;
+        const lines = new Set(odds.filter((x) => x.T === 9 && x.P != null).map((x) => Number(x.P)));
+        for (const l of lines) if (fb.market(ev, 'totals', { over: t(9, l), under: t(10, l) }, l)) added++;
+      } catch (err) { fb.error(); }
+    }
+    return added;
+  }
+  /** Game ids in a LineFeed list (for GetGameZip per match). */
+  const xbetIds = (json) => xbetGames(json).map((g) => g.I || g.CI).filter((x) => x != null);
+
+  // ── Betsson OBG (Bets10): widget replies hold data.events, data.markets and data.marketSelections ──
+  function obgCollect(json, acc) {
+    acc = acc || { events: new Map(), markets: new Map(), selections: [] };
+    const walk = (o, d) => {
+      if (!o || typeof o !== 'object' || d > 8) return;
+      if (Array.isArray(o)) { o.forEach((x) => walk(x, d + 1)); return; }
+      if (Array.isArray(o.events)) for (const e of o.events) if (e && e.id != null) acc.events.set(String(e.id), Object.assign(acc.events.get(String(e.id)) || {}, e));
+      if (Array.isArray(o.markets)) for (const m of o.markets) if (m && m.id != null) acc.markets.set(String(m.id), m);
+      if (Array.isArray(o.marketSelections)) acc.selections.push(...o.marketSelections.filter(Boolean));
+      if (Array.isArray(o.selections)) acc.selections.push(...o.selections.filter((x) => x && x.marketId != null));
+      for (const [k, v] of Object.entries(o)) if (v && typeof v === 'object' && !['events', 'markets', 'marketSelections', 'selections'].includes(k)) walk(v, d + 1);
+    };
+    walk(json, 0);
+    return acc;
+  }
+  const OBG_SPORTS = { football: 'soccer', soccer: 'soccer', futbol: 'soccer', basketball: 'basketball', basketbol: 'basketball', tennis: 'tennis', tenis: 'tennis', 'ice-hockey': 'ice-hockey', 'ice hockey': 'ice-hockey', 'buz hokeyi': 'ice-hockey' };
+  function obgTeams(e) {
+    const ps = e.participants || e.competitors || [];
+    if (ps.length >= 2) {
+      const side = (p, s) => p.side === s || p.side === String(s) || p.isHome === (s === 1);
+      const h = ps.find((p) => side(p, 1)) || ps[0];
+      const a = ps.find((p) => side(p, 2)) || ps[1];
+      return [h.label || h.name, a.label || a.name];
+    }
+    const lab = clean(e.label || e.name || e.eventName || '');
+    const m = lab.split(/\s+(?:-|–|vs\.?|v)\s+/i);
+    return m.length === 2 ? m : [null, null];
+  }
+  function parseObg(acc, fb, now = Date.now(), sportHint = '') {
+    let added = 0;
+    const byMarket = new Map();
+    for (const s of acc.selections) {
+      const k = String(s.marketId);
+      if (!byMarket.has(k)) byMarket.set(k, new Map());
+      byMarket.get(k).set(String(s.id != null ? s.id : (s.label || '') + '|' + byMarket.get(k).size), s);
+    }
+    for (const [mid, m] of acc.markets) {
+      try {
+        const e = acc.events.get(String(m.eventId));
+        if (!e) continue;
+        if (e.phase && !/pre/i.test(String(e.phase))) continue;
+        if (e.isLive === true || e.live === true) continue;
+        const st = toUnix(e.startDate || e.startTime || e.start);
+        if (st && st * 1000 <= now) continue;
+        const [home, away] = obgTeams(e);
+        if (!home || !away) continue;
+        const sport = OBG_SPORTS[clean(e.categoryName || e.sportName || e.category || '').toLowerCase()] || sportHint;
+        const ev = fb.event(sport, home, away, st);
+        if (!ev) continue;
+        const sels = [...(byMarket.get(mid) || new Map()).values()].filter((s) => s.odds != null && s.status !== 'Suspended')
+          .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0));
+        const name = clean(m.marketFriendlyName || m.label || m.name || '').toLowerCase();
+        const lab = (s) => clean(s.label || s.alternateLabel || s.name || '').toLowerCase();
+        const find = (re) => { const s = sels.find((x) => re.test(lab(x))); return s ? s.odds : undefined; };
+        if (/(half|yarı|team|takım|corner|korner|card|kart|period|quarter|set|handicap|asian|throw|offside|minute|dakika|method|exact|correct|double|çifte)/.test(name.replace(/both teams|iki takım/g, ''))) continue;
+        if (/^(match result|full ?time result|1x2|match odds|maç sonucu|3 ?way)/.test(name) && sels.length === 3) {
+          const h = home.toLowerCase(), a = away.toLowerCase();
+          const draw = find(/^(x|draw|beraberlik|berabere)$/);
+          const hm = find(new RegExp('^(1|' + h.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')$')) || sels[0].odds;
+          const aw = find(new RegExp('^(2|' + a.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')$')) || sels[2].odds;
+          if (fb.market(ev, '1x2', { 1: hm, X: draw != null ? draw : sels[1].odds, 2: aw })) added++;
+        } else if (/^(match winner|winner|money ?line|kazanan|maç kazananı|match result)/.test(name) && sels.length === 2) {
+          if (fb.market(ev, 'moneyline', { 1: sels[0].odds, 2: sels[1].odds })) added++;
+        } else if (/^(total goals|goals over\/under|over\/under|total points|total games|toplam gol|alt\/üst|total)/.test(name)) {
+          const lines = new Map();
+          for (const s of sels) {
+            const mm = lab(s).match(/^(over|under|üst|alt)\s*([\d.,]+)/);
+            const line = mm ? num(mm[2]) : num(m.lineValue != null ? m.lineValue : m.line);
+            const side = mm ? mm[1] : (/over|üst/.test(lab(s)) ? 'over' : /under|alt/.test(lab(s)) ? 'under' : null);
+            if (!side || !Number.isFinite(line)) continue;
+            const o = lines.get(line) || {};
+            o[/over|üst/.test(side) ? 'over' : 'under'] = s.odds;
+            lines.set(line, o);
+          }
+          for (const [l, p] of lines) if (fb.market(ev, 'totals', p, l)) added++;
+        } else if (/^(both teams to score|karşılıklı gol|iki takım da gol atar)/.test(name)) {
+          if (fb.market(ev, 'btts', { yes: find(/^(yes|evet|var)$/), no: find(/^(no|hayır|yok)$/) })) added++;
+        }
+      } catch (err) { fb.error(); }
+    }
+    return added;
+  }
+  /** Event ids from an OBG reply, and which of them have no markets yet. */
+  function obgMissing(acc) {
+    const has = new Set([...acc.markets.values()].map((m) => String(m.eventId)));
+    return [...acc.events.keys()].filter((id) => !has.has(id));
+  }
+
   /** The server's origin from whatever was typed: adds https://, drops paths and spaces. '' when unusable. */
   function serverOrigin(input) {
     let t = String(input || '').trim().replace(/\s+/g, '');
@@ -477,14 +619,17 @@
     return `Could not reach ${host}. Check the address in Cloud setup. On iPhone, also allow Userscripts on all websites (Settings → Apps → Safari → Extensions → Userscripts).`;
   }
 
-  const PURE = { serverOrigin, uploadErrorText, brandFor, platformHostFor, toUnix, FeedBuilder, parseStakeRows, decodeDigitain, parseDigitain, digitainIds, parseBetby, parseSwarm, parseLsports, parseBetSolutions };
+  const PURE = { serverOrigin, uploadErrorText, brandFor, platformHostFor, toUnix, FeedBuilder, parseStakeRows, decodeDigitain, parseDigitain, digitainIds, parseBetby, parseSwarm, parseLsports, parseBetSolutions, parseXbet, xbetIds, obgCollect, parseObg, obgMissing };
   if (typeof window === 'undefined' || typeof document === 'undefined') {
     if (typeof module !== 'undefined') module.exports = PURE;
     return;
   }
 
   // ───────────────────────── where are we? ─────────────────────────
-  let here = brandFor(location.hostname);
+  // The local tool (local-tool/run.py) sets window.__SOUP_SITE__ = { brand, platform } before loading this
+  // script, so a mirror whose name isn't in BRANDS still works, and the panel is not drawn.
+  const HEADLESS = (typeof window.__SOUP_SITE__ === 'object' && window.__SOUP_SITE__) || null;
+  let here = HEADLESS ? { brand: String(HEADLESS.brand), platform: String(HEADLESS.platform), iframe: window.top !== window.self } : brandFor(location.hostname);
   if (!here) {
     const plat = platformHostFor(location.hostname);
     if (!plat) return; // not a supported site: do nothing at all
@@ -501,7 +646,33 @@
   if (window.top !== window.self && !here.iframe) return; // ads and other frames on a brand page
 
   const ID = 'soup-' + here.platform;
-  if (document.getElementById(ID + '-btn')) return;
+  if (!HEADLESS && document.getElementById(ID + '-btn')) return;
+
+  // Bets10 (OBG): its odds API needs the x-sb-* headers the page sends. Remember them from the
+  // page's own requests from now on (the local tool hands them over in __SOUP_OBG_HEADERS__).
+  const obgHeaders = Object.assign({}, (typeof window.__SOUP_OBG_HEADERS__ === 'object' && window.__SOUP_OBG_HEADERS__) || {});
+  if (here.platform === 'obg' && !window.__soupObgHooked) {
+    window.__soupObgHooked = true;
+    const keep = (k, v) => { if (/^(x-sb-|brandid|marketcode|x-obg-|accept-language)/i.test(k)) obgHeaders[k.toLowerCase()] = v; };
+    try {
+      const xo = XMLHttpRequest.prototype.open;
+      const xs = XMLHttpRequest.prototype.setRequestHeader;
+      XMLHttpRequest.prototype.open = function (m, u) { this.__soupSb = /\/api\/sb\//.test(String(u)); return xo.apply(this, arguments); };
+      XMLHttpRequest.prototype.setRequestHeader = function (k, v) { if (this.__soupSb) keep(k, v); return xs.apply(this, arguments); };
+      const f0 = window.fetch;
+      window.fetch = function (input, init) {
+        try {
+          const u = typeof input === 'string' ? input : (input && input.url) || '';
+          if (/\/api\/sb\//.test(u)) {
+            const h = (init && init.headers) || (input && input.headers);
+            if (h && typeof h.forEach === 'function') h.forEach((v, k) => keep(k, v));
+            else if (h) for (const [k, v] of Object.entries(h)) keep(k, v);
+          }
+        } catch (e) { /* ignore */ }
+        return f0.apply(this, arguments);
+      };
+    } catch (e) { /* page blocks patching */ }
+  }
 
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
   const rnd = (a, b) => a + Math.random() * (b - a);
@@ -795,6 +966,71 @@
       } finally { try { ws.close(); } catch (e) { /* closed */ } }
     },
 
+    async obg(fb, log) {
+      const urls = [...new Set(seenUrls(/\/api\/sb\/v\d+\/widgets\//i))].filter((u) => !/live|scoreboard|banner|promotion/i.test(u));
+      if (!urls.length) { log('No Bets10 odds requests seen yet. Open a league page first.'); return; }
+      if (!Object.keys(obgHeaders).length) log('Bets10: no x-sb headers seen yet, trying without them');
+      const get = async (u) => {
+        const r = await fetch(u, { headers: Object.assign({ accept: 'application/json' }, obgHeaders), credentials: 'include' });
+        if (!r.ok) throw new Error('HTTP ' + r.status);
+        return r.json();
+      };
+      const acc = obgCollect({});
+      let bad = 0;
+      for (const u of urls.slice(-40)) {
+        try { obgCollect(await get(u), acc); } catch (e) { bad++; fb.error(); }
+        await sleep(rnd(120, 300));
+      }
+      // events listed without odds: ask for their main markets the way the match page does
+      const origin = location.origin;
+      let n = 0;
+      for (const id of obgMissing(acc).slice(0, 80)) {
+        try {
+          const schema = await get(`${origin}/api/sb/v1/widgets/event/v2?eventId=${encodeURIComponent(id)}&subTabs=133`);
+          const sums = (schema && schema.data && schema.data.accordionSummaries) || {};
+          const ids = [];
+          for (const [tmpl, sm] of Object.entries(sums)) {
+            const lab = String(sm.label || tmpl).toLowerCase();
+            if (/(half|yarı|corner|korner|card|kart|team total|takım|player|oyuncu|minute|dakika|handicap)/.test(lab.replace(/both teams|iki takım/g, ''))) continue;
+            if (/(match result|maç sonucu|1x2|winner|kazanan|total|toplam|alt\/üst|over\/under|both teams|karşılıklı)/.test(lab)) ids.push(...(sm.marketIds || []));
+          }
+          obgCollect(schema, acc);
+          for (let i = 0; i < ids.length; i += 40) {
+            obgCollect(await get(`${origin}/api/sb/v1/widgets/event-market/v1?includescoreboards=false&marketids=${ids.slice(i, i + 40).join(',')}`), acc);
+          }
+          n++;
+        } catch (e) { fb.error(); }
+        await sleep(rnd(150, 350));
+      }
+      const hint = OBG_SPORTS[(location.pathname.match(/sportsbook\/([a-z-]+)/) || [])[1] || ''] || '';
+      const added = parseObg(acc, fb, Date.now(), hint);
+      log(`Bets10: ${urls.length} requests (${bad} refused), ${acc.events.size} events, ${n} matches opened, ${added} markets`);
+    },
+
+    async xbet(fb, log) {
+      const seen = [...new Set(seenUrls(/(LineFeed|line-feed|main-line-feed)\//i))].filter((u) => !/live/i.test(u));
+      const pick = (k) => { for (const u of seen) { try { const v = new URL(u).searchParams.get(k); if (v) return v; } catch (e) { /* bad */ } } return null; };
+      const partner = pick('partner'), country = pick('country'), gr = pick('gr');
+      const prefix = (() => { const u = seen.find((x) => /\/LineFeed\//.test(x)); return u ? u.slice(0, u.indexOf('/LineFeed/') + 10) : location.origin + '/service-api/LineFeed/'; })();
+      const extra = (partner ? '&partner=' + partner : '') + (country ? '&country=' + country : '') + (gr ? '&gr=' + gr : '');
+      const ids = new Set();
+      let read = 0, bad = 0;
+      const take = async (u) => { try { const j = await getJsonUrl(u); parseXbet(j, fb); xbetIds(j).forEach((i) => ids.add(i)); read++; } catch (e) { bad++; fb.error(); } };
+      for (const sp of [1, 3, 4, 2]) {
+        await take(`${prefix}Get1x2_VZip?sports=${sp}&count=1000&lng=en&mode=4&getEmpty=true${extra}`);
+        await sleep(rnd(300, 600));
+      }
+      for (const u of seen.slice(-20)) { await take(u); await sleep(rnd(150, 300)); }
+      // per match for totals and BTTS (the lists usually carry 1X2 only)
+      let n = 0;
+      for (const id of [...ids].slice(0, 120)) {
+        await take(`${prefix}GetGameZip?id=${id}&lng=en&isSubGames=true&GroupEvents=true&countevents=250&grMode=4&marketType=1${extra}`);
+        n++;
+        await sleep(rnd(150, 350));
+      }
+      log(`1xBet platform: ${read} replies (${bad} failed), ${n} matches opened` + (partner ? '' : ', no partner id seen'));
+    },
+
     async eris(fb, log) {
       log('Eris Gaming: no reader yet. Tap Debug on a league page and send the copied text.');
       fb.error();
@@ -815,18 +1051,22 @@
       });
     } else if (here.platform === 'betby') {
       document.querySelectorAll('a[href]').forEach((a) => { const h = a.getAttribute('href') || ''; if (/\/(soccer-1|basketball-2|tennis-5|mma-117|ice-hockey-4)(\/|$)/.test(h)) add(h); });
+    } else if (here.platform === 'obg') {
+      const base = location.origin + ((location.pathname.match(/^(\/[a-z]{2})?\/sportsbook/) || ['/en/sportsbook'])[0]);
+      ['football', 'basketball', 'tennis', 'ice-hockey'].forEach((s) => add(base + '/' + s));
+      document.querySelectorAll('a[href]').forEach((a) => { const h = a.getAttribute('href') || ''; if (/\/sportsbook\/(football|basketball|tennis|ice-hockey)\/[a-z0-9-]+(\/[a-z0-9-]+)?\/?(\?|$)/.test(h) && !/live/i.test(h)) add(h.replace(/\?.*$/, '')); });
     } else if (here.platform === 'digitain' || here.platform === 'pronet') {
       document.querySelectorAll('a[href]').forEach((a) => { const h = a.getAttribute('href') || ''; if (/(sport=\d+|\/sport\/|\/prematch\/)/i.test(h) && !/live/i.test(h)) add(h); });
     }
     urls.add(location.href.replace(/#.*$/, ''));
     return [...urls].slice(0, 60);
   }
-  const NEEDS_WALK = { stake: true, betby: true, digitain: true, pronet: true };
+  const NEEDS_WALK = { stake: true, betby: true, digitain: true, pronet: true, obg: true };
 
   // ───────────────────────── scan, store, upload ─────────────────────────
   let busy = false;
   const logLines = [];
-  const log = (s) => { logLines.push(new Date().toLocaleTimeString() + ' ' + s); if (logLines.length > 30) logLines.shift(); renderStatus(); };
+  const log = (s) => { logLines.push(new Date().toLocaleTimeString() + ' ' + s); if (logLines.length > 30) logLines.shift(); if (!HEADLESS) renderStatus(); };
 
   async function scanHere() {
     const fb = FeedBuilder();
@@ -934,6 +1174,25 @@
       await setJson(CFG_KEY, cfg);
       startCrawl();
     }
+  }
+
+  // ───────────────────────── local tool hook ─────────────────────────
+  if (HEADLESS) {
+    window.__soup = {
+      brand: here.brand,
+      platform: here.platform,
+      needsWalk: !!NEEDS_WALK[here.platform],
+      targets: () => crawlTargets(),
+      log: logLines,
+      obgHeaders: () => Object.assign({}, obgHeaders),
+      async scan() {
+        const fb = FeedBuilder();
+        try { await READERS[here.platform](fb, log); } catch (e) { fb.error(); log('Error: ' + e.message); }
+        return { events: fb.list(), errors: fb.errors, log: logLines.slice() };
+      },
+      requests: () => { try { return performance.getEntriesByType('resource').map((e) => e.name).filter((u) => !/\.(png|jpe?g|svg|webp|gif|woff2?|css|js)(\?|$)/i.test(u)).slice(-80); } catch (e) { return []; } },
+    };
+    return;
   }
 
   // ───────────────────────── panel ─────────────────────────

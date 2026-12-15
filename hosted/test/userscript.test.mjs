@@ -200,3 +200,85 @@ test("upload errors say what went wrong", () => {
   assert.match(U.uploadErrorText(new Error("timeout"), o), /arb\.example\.com did not answer.*wake/);
   assert.match(U.uploadErrorText(new Error("network error"), o), /Could not reach arb\.example\.com.*all websites/);
 });
+
+// ── 1xBet platform and Bets10 (OBG). Shapes follow the LineFeed / widget replies the old
+//    bwin-scraper and bson-scraper read; not yet checked against a live reply. ──
+test("xbet: list game with 1X2, totals and BTTS (E and AE), live and started games skipped", () => {
+  const start = Math.round(LATER / 1000);
+  const json = { Success: true, Value: [
+    { I: 11, O1: "Galatasaray", O2: "Fenerbahce", S: start, SI: 1,
+      E: [{ T: 1, C: 2.1, G: 1 }, { T: 2, C: 3.4, G: 1 }, { T: 3, C: 3.2, G: 1 }],
+      AE: [{ G: 17, ME: [{ T: 9, C: 1.85, P: 2.5 }, { T: 10, C: 1.95, P: 2.5 }, { T: 9, C: 1.5, P: 2 }, { T: 10, C: 2.5, P: 2 }] },
+           { G: 19, ME: [{ T: 180, C: 1.7 }, { T: 181, C: 2.05 }] }] },
+    { I: 12, O1: "Old", O2: "Game", S: Math.round(NOW / 1000) - 60, SI: 1, E: [{ T: 1, C: 2 }, { T: 2, C: 3 }, { T: 3, C: 4 }] },
+  ] };
+  const b = fb();
+  U.parseXbet(json, b, NOW);
+  const ev = plain(b.list());
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].sport, "soccer");
+  assert.equal(ev[0].home, "Galatasaray");
+  const by = Object.fromEntries(ev[0].markets.map((m) => [m.type + (m.line ?? ""), m.prices]));
+  assert.deepEqual(by["1x2"], { 1: 2.1, X: 3.4, 2: 3.2 });
+  assert.deepEqual(by["totals2.5"], { over: 1.85, under: 1.95 });
+  assert.equal(by["totals2"], undefined, "whole lines are dropped");
+  assert.deepEqual(by.btts, { yes: 1.7, no: 2.05 });
+  assert.deepEqual(plain(U.xbetIds(json)), [11, 12]);
+});
+
+test("xbet: GetGameZip reply (GE groups) and tennis winner", () => {
+  const json = { Success: true, Value: { I: 77, O1: "Player A", O2: "Player B", S: Math.round(LATER / 1000), SI: 4,
+    GE: [{ G: 101, E: [[{ T: 401, C: 1.6 }], [{ T: 402, C: 2.3 }]] }] } };
+  const b = fb();
+  U.parseXbet(json, b, NOW);
+  const ev = plain(b.list());
+  assert.equal(ev[0].sport, "tennis");
+  assert.deepEqual(ev[0].markets, [{ type: "moneyline", prices: { 1: 1.6, 2: 2.3 } }]);
+});
+
+test("obg: events, markets and selections from widget replies", () => {
+  const start = new Date(LATER).toISOString();
+  const r1 = { data: { events: [
+    { id: "e1", label: "Besiktas - Trabzonspor", startDate: start, categoryName: "Football", phase: "Prematch" },
+    { id: "e2", participants: [{ label: "Team X", side: 1 }, { label: "Team Y", side: 2 }], startDate: start },
+  ] } };
+  const r2 = { data: {
+    markets: [
+      { id: "m1", eventId: "e1", marketFriendlyName: "Match Result" },
+      { id: "m2", eventId: "e1", marketFriendlyName: "Total Goals" },
+      { id: "m3", eventId: "e1", marketFriendlyName: "Both Teams To Score" },
+      { id: "m4", eventId: "e1", marketFriendlyName: "1st Half - Total Goals" },
+    ],
+    marketSelections: [
+      { id: "s1", marketId: "m1", label: "Besiktas", odds: 2.05, sortOrder: 1 },
+      { id: "s2", marketId: "m1", label: "Draw", odds: 3.5, sortOrder: 2 },
+      { id: "s3", marketId: "m1", label: "Trabzonspor", odds: 3.6, sortOrder: 3 },
+      { id: "s4", marketId: "m2", label: "Over 2.5", odds: 1.9, sortOrder: 1 },
+      { id: "s5", marketId: "m2", label: "Under 2.5", odds: 1.9, sortOrder: 2 },
+      { id: "s6", marketId: "m3", label: "Yes", odds: 1.75, sortOrder: 1 },
+      { id: "s7", marketId: "m3", label: "No", odds: 2.0, sortOrder: 2 },
+      { id: "s8", marketId: "m4", label: "Over 0.5", odds: 1.3, sortOrder: 1 },
+      { id: "s9", marketId: "m4", label: "Under 0.5", odds: 3.2, sortOrder: 2 },
+    ] } };
+  const acc = U.obgCollect(r1);
+  U.obgCollect(r2, acc);
+  assert.deepEqual(plain(U.obgMissing(acc)), ["e2"]);
+  const b = fb();
+  U.parseObg(acc, b, NOW);
+  const ev = plain(b.list());
+  assert.equal(ev.length, 1);
+  assert.equal(ev[0].home, "Besiktas");
+  assert.equal(ev[0].sport, "soccer");
+  const by = Object.fromEntries(ev[0].markets.map((m) => [m.type + (m.line ?? ""), m.prices]));
+  assert.deepEqual(by["1x2"], { 1: 2.05, X: 3.5, 2: 3.6 });
+  assert.deepEqual(by["totals2.5"], { over: 1.9, under: 1.9 });
+  assert.deepEqual(by.btts, { yes: 1.75, no: 2 });
+  assert.equal(by["totals0.5"], undefined, "first-half totals are skipped");
+});
+
+test("new brands: Bets10 and 1xBet-platform mirrors", () => {
+  assert.deepEqual(plain(U.brandFor("www.10057bets10.com")), { brand: "bets10", platform: "obg" });
+  assert.deepEqual(plain(U.brandFor("betandyou-42599.top")), { brand: "betandyou", platform: "xbet" });
+  assert.deepEqual(plain(U.brandFor("1xbet.com")), { brand: "1xbet", platform: "xbet" });
+  assert.equal(U.brandFor("betwinner-52364.pro").platform, "xbet");
+});
