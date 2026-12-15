@@ -35,6 +35,7 @@ const MAX_FEEDS = 60;
 const TYPES = {
   ".html": "text/html; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".svg": "image/svg+xml",
   ".json": "application/json",
@@ -80,6 +81,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
   // ------------------------------------------------------------ scanning
 
   async function refreshBooks() {
+    if (!env.ODDSPAPI_KEY && !demo) return;
     if (state.knownBooks && Date.now() - state.knownBooks.at < 12 * 3600_000) return;
     try {
       const list = await client.bookmakers();
@@ -102,7 +104,10 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
     try {
       await refreshBooks();
       const boostedDoc = boostedFresh() ? state.boosted : state.boosted ? { ...state.boosted, stale: true } : null;
-      const result = await runScan({
+      // OddsPapi is optional: without a key the scan only checks boosts against Polymarket.
+      const result = !env.ODDSPAPI_KEY && !demo
+        ? { startedAt: Date.now(), finishedAt: Date.now(), arbs: [], boostedChecks: [], unmatchedBoosted: [], stats: { sports: 0, fixtures: 0, fixturesWithOdds: 0, markets: 0, books: {} }, errors: [], skippedBooks: [], usedFallback: false }
+        : await runScan({
         client,
         settings: state.settings,
         boostedDoc,

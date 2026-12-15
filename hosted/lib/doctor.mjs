@@ -16,7 +16,7 @@ export function healthChecks(snap) {
 
   // ---- OddsPapi
   if (!snap.hasOddsKey && !snap.demo) {
-    add("oddspapi", "error", "No OddsPapi key", "Set ODDSPAPI_KEY in the Render environment, then redeploy.");
+    add("oddspapi", "off", "OddsPapi off", "Optional. Set ODDSPAPI_KEY in the Render environment to compare against bookmakers like Pinnacle too.");
   } else if (snap.demo) {
     add("oddspapi", "warn", "Demo mode", "DEMO=1 — prices are fake. Remove DEMO and set ODDSPAPI_KEY for real data.");
   }
