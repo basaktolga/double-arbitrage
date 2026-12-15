@@ -6,9 +6,14 @@
 
 const STOP = new Set([
   "fc", "cf", "sc", "afc", "club", "the", "de", "fk", "sk", "ac", "as", "cd", "ud",
-  "sv", "bk", "if", "cp", "esports", "esport", "team", "gaming",
+  "sv", "bk", "if", "cp", "esports", "esport", "team", "gaming", "jk", "istanbul",
 ]);
-const ALIAS = { utd: "united", man: "manchester", st: "saint", intl: "international" };
+// Short forms seen on Turkish and English books. A value may expand to several tokens.
+const ALIAS = {
+  utd: "united", man: "manchester", st: "saint", intl: "international",
+  atl: "atletico", ath: "athletic", wolves: "wolverhampton", psg: "paris saint germain",
+  munchen: "munich", koln: "cologne", olympiakos: "olympiacos",
+};
 
 export const MATCH_THRESHOLD = 0.6;
 
@@ -22,7 +27,7 @@ export function tokens(name) {
   return s
     .split(/\s+/)
     .filter(Boolean)
-    .map((t) => ALIAS[t] ?? t)
+    .flatMap((t) => (ALIAS[t] ?? t).split(" "))
     .filter((t) => !STOP.has(t));
 }
 
