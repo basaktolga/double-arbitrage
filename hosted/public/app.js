@@ -197,6 +197,8 @@ function arbCard(a, now, { showNegative = false } = {}) {
   const tags = node.querySelector(".tags");
   if (a.boosted) tags.append(pill("Boosted", "active", "zap"));
   if (a.source === "local") tags.append(pill("Scraper"));
+  if (a.source === "polymarket") tags.append(pill("Polymarket"));
+  if (a.wideSpread) tags.append(pill("Wide spread", "warn"));
   if (a.boostedStale) tags.append(pill("Stale boost", "warn"));
   if (a.sameBook) tags.append(pill("One book", "danger"));
   node.querySelector(".event").textContent = a.event;
@@ -209,6 +211,17 @@ function arbCard(a, now, { showNegative = false } = {}) {
     for (const l of a.legs) legs.append(legRow(l, t));
   }
   const foot = node.querySelector(".arb-foot");
+  if (a.source === "polymarket") {
+    const poly = a.legs.find((l) => l.book === "polymarket");
+    if (poly?.url) {
+      const link = el("a", null, "Open on Polymarket");
+      link.href = poly.url;
+      link.target = "_blank";
+      link.rel = "noopener";
+      foot.append(link);
+    }
+    foot.append(notice("Polymarket price is the current best ask; it fills only up to the size on the book. Check depth and the draw / cancellation rules on both sides before betting.", "warn"));
+  }
   if (a.sameBook) foot.append(notice("All legs are at the same book. Boosts on both sides are usually only valid inside a multi, or will be voided. Read the promo terms before betting.", "warn"));
   if (a.complete && a.legs.length) {
     const ret = t / a.legs.reduce((s, l) => s + 1 / l.price, 0);
@@ -258,6 +271,7 @@ function renderArbs(now) {
   if (filter === "boosted") arbs = arbs.filter((a) => a.boosted);
   else if (filter === "oddspapi") arbs = arbs.filter((a) => a.source === "oddspapi");
   else if (filter === "local") arbs = arbs.filter((a) => a.source === "local");
+  else if (filter === "polymarket") arbs = arbs.filter((a) => a.source === "polymarket");
   $("#badge-arbs").textContent = data.arbs.length ? String(data.arbs.length) : "";
   if (data.scan?.crash) list.append(notice(`Last scan crashed: ${data.scan.crash}. Check Sources.`, "danger"));
   if (!arbs.length) {

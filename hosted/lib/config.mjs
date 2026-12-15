@@ -23,6 +23,8 @@ export function envSettings(env = process.env) {
     scanIntervalMin: num(env.SCAN_INTERVAL_MIN, 10),
     windowHours: num(env.WINDOW_HOURS, 2),
     alertBoostedOnly: env.ALERT_BOOSTED_ONLY === "1",
+    polymarket: env.POLYMARKET !== "0",
+    polyFeePct: num(env.POLY_FEE_PCT, 0),
   };
 }
 
@@ -38,6 +40,8 @@ const EDITABLE = {
   scanIntervalMin: (v) => Math.max(3, Math.min(120, Number(v))),
   windowHours: (v) => Math.max(0.25, Math.min(6, Number(v))),
   alertBoostedOnly: (v) => v === true || v === "true" || v === "1",
+  polymarket: (v) => v === true || v === "true" || v === "1",
+  polyFeePct: (v) => Math.max(0, Math.min(10, Number(v))),
 };
 
 /** Apply a partial update from the UI; returns the new settings and any rejected keys. */

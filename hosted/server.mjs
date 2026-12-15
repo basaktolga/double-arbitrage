@@ -22,6 +22,7 @@ import { envSettings, applySettings } from "./lib/config.mjs";
 import { createAlerter } from "./lib/alerts.mjs";
 import { healthChecks, aiDiagnosis } from "./lib/doctor.mjs";
 import { demoFetch, demoBoosted } from "./lib/demo.mjs";
+import { fetchGames, evaluateBoosts } from "./lib/polymarket.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const PUBLIC = path.join(HERE, "public");
@@ -44,6 +45,7 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
   const uploadKey = env.UPLOAD_KEY || password;
   const selfUrl = (env.RENDER_EXTERNAL_URL || env.SELF_URL || "").replace(/\/$/, "");
   const oddsFetch = demo ? demoFetch() : fetchImpl;
+  const polyFetch = demo || env.POLY_OFFLINE === "1" ? async () => ({ ok: false, status: 503, json: async () => [] }) : fetchImpl;
 
   const logs = [];
   const log = (text, level = "info") => {
@@ -104,6 +106,25 @@ export function createApp({ env = process.env, fetchImpl = globalThis.fetch, tic
           state.progress = p;
         },
       });
+      if (state.settings.polymarket && boostedDoc?.items?.length) {
+        state.progress = "Checking boosts against Polymarket…";
+        try {
+          const games = await fetchGames({ fetchImpl: polyFetch, lookaheadHours: state.settings.lookaheadHours, log: (t) => log(t, "warn") });
+          const pm = evaluateBoosts(boostedDoc.items, games, {
+            uploadedAt: boostedDoc.uploadedAt,
+            feePct: state.settings.polyFeePct,
+            minLeadMinutes: state.settings.minLeadMinutes,
+          });
+          result.polymarket = { games: games.length, checked: pm.checks.length, unmatched: pm.unmatched.length };
+          result.arbs.push(...pm.arbs);
+          result.boostedChecks.push(...pm.checks);
+          result.arbs.sort((a, b) => b.profitPct - a.profitPct);
+          result.boostedChecks.sort((a, b) => (b.profitPct ?? -999) - (a.profitPct ?? -999));
+          log(`polymarket: ${games.length} games, ${pm.checks.length} boosts priced, ${pm.arbs.length} arbs`);
+        } catch (e) {
+          result.errors.push({ source: "polymarket", message: e.message, status: null, code: null });
+        }
+      }
       result.reason = reason;
       state.lastScan = result;
       log(`scan done: ${result.arbs.length} arbs, ${result.boostedChecks.length} boosted checks, ${result.errors.length} errors`);

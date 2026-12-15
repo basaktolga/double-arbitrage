@@ -9,6 +9,7 @@ It combines three sources into one list of arbitrage opportunities:
 |---|---|---|
 | **OddsPapi** | The server calls the API | Pre-match odds from the bookmakers you list (Pinnacle, Bet365, 1xBet, Stake…) on every main market: winner, 1X2, totals, handicaps, BTTS, draw-no-bet |
 | **Stake boosted odds** | The userscript in `stake-userscript/` uploads them from your own browser | Stake's boosted prices, swapped in for Stake's normal price on that outcome |
+| **Polymarket** | The server reads Polymarket's public game listings | The cover side for Stake boosts: the other team (2-way) or "NO" on the boosted team (3-way soccer). Works without an OddsPapi key |
 | **Local scrapers** | `json-2file-arbfinder/push_to_hosted.py` uploads from your PC | The niche over/under markets (corners, fouls, throw-ins…) the existing scrapers find |
 
 Pre-match only: anything already live, or starting within `MIN_LEAD_MINUTES`, is skipped.
@@ -62,6 +63,15 @@ on keep-alive pings.
 5. **Userscript** — put `stake-userscript/boosted-odds.user.js` in your Userscripts
    folder, open Stake, tap ⚡ → **Cloud setup**, enter the Render URL and `UPLOAD_KEY`,
    then **Scan ALL categories**.
+
+## Boost vs Polymarket
+
+For every uploaded Stake boost the server looks for the same game on Polymarket and
+prices the opposite position at the current best ask (`1 − best bid` for the second
+outcome or for "NO"). Arb when `1/boost + ask < 1`. Cards are tagged **Polymarket**,
+link to the market, and get a **Wide spread** warning when the spread is above 3¢.
+The ask only fills up to the size on the book, so check depth before betting.
+Settings: `POLYMARKET=0` turns it off, `POLY_FEE_PCT` subtracts a fee on winnings.
 
 ## Environment variables
 
