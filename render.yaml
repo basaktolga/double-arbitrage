@@ -1,5 +1,6 @@
 # Render Blueprint for the hosted Arb Finder (hosted/).
-# Render dashboard → New → Blueprint → pick this repo. Fill in the secrets when asked.
+# Render dashboard → New → Blueprint → pick this repo. Fill in the values it asks for.
+# Every variable is described in hosted/README.md.
 services:
   - type: web
     name: arb-finder
@@ -16,22 +17,37 @@ services:
       # --- required
       - key: APP_PASSWORD           # password for the web page
         sync: false
-      - key: ODDSPAPI_KEY           # https://oddspapi.io (free key)
-        sync: false
-      # --- recommended
-      - key: UPLOAD_KEY             # separate key for the Stake userscript / local uploads
+      - key: UPLOAD_KEY             # key the userscripts upload with (copy it from Settings in the app)
         generateValue: true
+      # --- optional
+      - key: ODDSPAPI_KEY           # https://oddspapi.io key; leave empty to use site feeds, boosts and Polymarket only
+        sync: false
       - key: NTFY_TOPIC             # long random topic name for push alerts (ntfy app)
         sync: false
+      - key: ANTHROPIC_API_KEY      # enables the AI doctor
+        sync: false
+      # --- site feeds and boosts
+      - key: FEED_MAX_AGE_MIN       # site uploads older than this are left out
+        value: "20"
+      - key: BOOSTED_MAX_AGE_MIN    # Stake boosts older than this are marked stale
+        value: "45"
+      - key: POLYMARKET             # 0 turns the Polymarket check off
+        value: "1"
+      - key: POLY_FEE_PCT           # fee on Polymarket winnings, in %
+        value: "0"
+      # --- alerts
+      - key: MIN_PROFIT
+        value: "1"
+      - key: ALERT_STAKE_ONLY       # 1 = alert only when a leg is on Stake
+        value: "0"
+      - key: ALERT_BOOSTED_ONLY     # 1 = alert only on boosted arbs
+        value: "0"
+      # --- OddsPapi (used only with ODDSPAPI_KEY)
       - key: BOOKMAKERS
         value: stake,pinnacle,bet365,1xbet
       - key: SPORTS                 # OddsPapi sport ids: 10 soccer, 11 basketball, 12 tennis, 17 CS
         value: "10,11,12,17"
-      - key: MIN_PROFIT
-        value: "1"
-      # --- optional
-      - key: ANTHROPIC_API_KEY      # enables the AI doctor
-        sync: false
+      # --- keep-alive
       - key: WINDOW_HOURS
         value: "2"
       - key: SCAN_INTERVAL_MIN

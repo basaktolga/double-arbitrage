@@ -12,7 +12,8 @@ match from several bookmakers and comparing over/under lines.
 
 | Path | What it is |
 |---|---|
-| `hosted/` | **Hosted arb finder** (Render) — Stake boosted odds + OddsPapi bookmakers + scraper results, phone UI, alerts, doctor. See `hosted/README.md` |
+| `hosted/` | **Hosted arb finder** (Render): site odds feeds, Stake boosts, Polymarket, optional OddsPapi and scraper results; phone UI, alerts, doctor. See `hosted/README.md` |
+| `sites-userscript/` | Userscript that uploads Stake's and the smaller sites' odds to the hosted app. See `sites-userscript/PLATFORMS.md` |
 | `stake-userscript/` | Safari/Userscripts script that collects Stake's boosted odds and uploads them to the hosted app |
 | `render.yaml` | Render Blueprint for `hosted/` |
 | `console/` | Local web control panel — run scrapers, edit mirror URLs, browse matches and arbs |
